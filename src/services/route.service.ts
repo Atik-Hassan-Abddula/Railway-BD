@@ -1,6 +1,8 @@
+import { Types } from "mongoose";
 import { NotFoundError, ValidationError } from "@/lib/api-error";
 import { routeRepository } from "@/repositories/route.repository";
 import { stationRepository } from "@/repositories/station.repository";
+import type { Route } from "@/models/route.model";
 import type { CreateRouteInput, RouteListQuery, UpdateRouteInput } from "@/validations/route.schema";
 
 function sortStops<T extends { sequence: number }>(stops: T[]): T[] {
@@ -36,7 +38,10 @@ export const routeService = {
 
     return routeRepository.create({
       ...input,
-      stops,
+      stops: stops.map((stop) => ({
+        ...stop,
+        stationId: new Types.ObjectId(stop.stationId),
+      })) as unknown as Route["stops"],
       totalDistanceKm: input.totalDistanceKm ?? lastStopDistance(stops),
     });
   },
@@ -45,15 +50,23 @@ export const routeService = {
     const route = await routeRepository.findById(id);
     if (!route) throw new NotFoundError("Route");
 
-    let stops = input.stops;
+    const { stops: stopsInput, ...rest } = input;
+    let stops = stopsInput;
     if (stops) {
       await assertStationsExist(stops.map((stop) => stop.stationId));
       stops = sortStops(stops);
     }
 
     return routeRepository.updateById(id, {
-      ...input,
-      ...(stops ? { stops } : {}),
+      ...rest,
+      ...(stops
+        ? {
+            stops: stops.map((stop) => ({
+              ...stop,
+              stationId: new Types.ObjectId(stop.stationId),
+            })) as unknown as Route["stops"],
+          }
+        : {}),
       ...(input.totalDistanceKm === undefined && stops
         ? { totalDistanceKm: lastStopDistance(stops) }
         : {}),

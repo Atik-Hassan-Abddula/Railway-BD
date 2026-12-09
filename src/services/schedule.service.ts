@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { NotFoundError, ValidationError } from "@/lib/api-error";
 import { routeRepository } from "@/repositories/route.repository";
 import { scheduleRepository } from "@/repositories/schedule.repository";
@@ -27,7 +28,11 @@ export const scheduleService = {
     if (!train) throw new ValidationError("Train does not exist");
     if (!route) throw new ValidationError("Route does not exist");
 
-    return scheduleRepository.create(input);
+    return scheduleRepository.create({
+      ...input,
+      trainId: new Types.ObjectId(input.trainId),
+      routeId: new Types.ObjectId(input.routeId),
+    });
   },
 
   async update(id: string, input: UpdateScheduleInput) {
@@ -47,7 +52,12 @@ export const scheduleService = {
       throw new ValidationError("arrivalAt must be after departureAt");
     }
 
-    return scheduleRepository.updateById(id, input);
+    const { trainId, routeId, ...rest } = input;
+    return scheduleRepository.updateById(id, {
+      ...rest,
+      ...(trainId ? { trainId: new Types.ObjectId(trainId) } : {}),
+      ...(routeId ? { routeId: new Types.ObjectId(routeId) } : {}),
+    });
   },
 
   async remove(id: string) {

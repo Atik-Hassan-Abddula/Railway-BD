@@ -1,4 +1,4 @@
-import type { FilterQuery, UpdateQuery } from "mongoose";
+import type { QueryFilter, UpdateQuery } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { BookingModel, type Booking } from "@/models/booking.model";
 import { FareRuleModel } from "@/models/fare-rule.model";
@@ -44,8 +44,8 @@ export const bookingRepository = {
 
   async list(params: BookingListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Booking> = {};
-    if (params.status) filter.status = params.status;
+    const filter: QueryFilter<Booking> = {};
+    if (params.status) filter.status = params.status as Booking["status"];
     if (params.userId) filter.userId = params.userId;
 
     const [items, total] = await Promise.all([
@@ -89,7 +89,7 @@ export const bookingRepository = {
 
   async listPassengers(params: PassengerListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Passenger> = {};
+    const filter: QueryFilter<Passenger> = {};
     if (params.userId) filter.userId = params.userId;
     if (params.bookingId) filter.bookingId = params.bookingId;
 

@@ -1,4 +1,4 @@
-import type { FilterQuery, UpdateQuery } from "mongoose";
+import type { QueryFilter, UpdateQuery } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { RefundModel, type Refund } from "@/models/refund.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
@@ -28,8 +28,8 @@ export const refundRepository = {
 
   async list(params: RefundListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Refund> = {};
-    if (params.status) filter.status = params.status;
+    const filter: QueryFilter<Refund> = {};
+    if (params.status) filter.status = params.status as Refund["status"];
     if (params.userId) filter.userId = params.userId;
 
     const [items, total] = await Promise.all([

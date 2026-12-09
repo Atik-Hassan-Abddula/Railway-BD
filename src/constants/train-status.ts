@@ -6,7 +6,10 @@ export const TRAIN_STATUSES = {
 
 export type TrainStatus = (typeof TRAIN_STATUSES)[keyof typeof TRAIN_STATUSES];
 
-export const TRAIN_STATUS_VALUES = Object.values(TRAIN_STATUSES) as TrainStatus[];
+export const TRAIN_STATUS_VALUES = Object.values(TRAIN_STATUSES) as [
+  TrainStatus,
+  ...TrainStatus[],
+];
 
 export const TRAIN_TYPES = {
   INTERCITY: "INTERCITY",
@@ -18,4 +21,4 @@ export const TRAIN_TYPES = {
 
 export type TrainType = (typeof TRAIN_TYPES)[keyof typeof TRAIN_TYPES];
 
-export const TRAIN_TYPE_VALUES = Object.values(TRAIN_TYPES) as TrainType[];
+export const TRAIN_TYPE_VALUES = Object.values(TRAIN_TYPES) as [TrainType, ...TrainType[]];

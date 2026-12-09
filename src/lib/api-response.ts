@@ -78,7 +78,7 @@ export function withApiHandler<Context = unknown>(
 ): (request: NextRequest, context?: Context) => Promise<Response> {
   return async (request, context) => {
     try {
-      return await handler(request, context);
+      return await handler(request, context as Context);
     } catch (error) {
       return handleApiError(error);
     }

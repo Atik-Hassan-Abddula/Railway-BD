@@ -1,4 +1,4 @@
-import type { FilterQuery } from "mongoose";
+import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ScheduleModel, type Schedule } from "@/models/schedule.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
@@ -16,10 +16,10 @@ interface ScheduleListParams {
 export const scheduleRepository = {
   async list(params: ScheduleListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Schedule> = {};
+    const filter: QueryFilter<Schedule> = {};
     if (params.trainId) filter.trainId = params.trainId;
     if (params.routeId) filter.routeId = params.routeId;
-    if (params.status) filter.status = params.status;
+    if (params.status) filter.status = params.status as Schedule["status"];
     if (params.date) {
       const dayStart = parseDateKey(params.date);
       filter.departureAt = { $gte: dayStart, $lt: addDays(dayStart, 1) };

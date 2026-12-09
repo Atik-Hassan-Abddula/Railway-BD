@@ -9,7 +9,10 @@ export const PAYMENT_STATUSES = {
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[keyof typeof PAYMENT_STATUSES];
 
-export const PAYMENT_STATUS_VALUES = Object.values(PAYMENT_STATUSES) as PaymentStatus[];
+export const PAYMENT_STATUS_VALUES = Object.values(PAYMENT_STATUSES) as [
+  PaymentStatus,
+  ...PaymentStatus[],
+];
 
 export const PAYMENT_PROVIDERS = {
   SSLCOMMERZ: "SSLCOMMERZ",

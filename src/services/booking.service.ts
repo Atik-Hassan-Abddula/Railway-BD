@@ -5,7 +5,6 @@ import {
 } from "@/constants/booking-status";
 import { PERMISSIONS } from "@/config/permissions.config";
 import {
-  BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,

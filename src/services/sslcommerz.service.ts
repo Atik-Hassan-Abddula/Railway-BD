@@ -78,7 +78,7 @@ export const sslCommerzService = {
         body,
         cache: "no-store",
       });
-    } catch (error) {
+    } catch {
       throw new ServiceUnavailableError("Could not reach the SSLCommerz payment gateway");
     }
 
@@ -120,7 +120,7 @@ export const sslCommerzService = {
     let response: Response;
     try {
       response = await fetch(url, { cache: "no-store" });
-    } catch (error) {
+    } catch {
       throw new ServiceUnavailableError("Could not reach the SSLCommerz validation API");
     }
 

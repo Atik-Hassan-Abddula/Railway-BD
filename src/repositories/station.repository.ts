@@ -1,4 +1,4 @@
-import type { FilterQuery } from "mongoose";
+import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { StationModel, type Station } from "@/models/station.model";
 import { buildPaginatedResult, getSkip, searchFilter } from "@/repositories/base.repository";
@@ -14,7 +14,7 @@ interface StationListParams {
 export const stationRepository = {
   async list(params: StationListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Station> = {};
+    const filter: QueryFilter<Station> = {};
     const regex = searchFilter(params.search);
     if (regex) filter.$or = [{ name: regex }, { code: regex }, { district: regex }];
     if (params.district) filter.district = params.district;

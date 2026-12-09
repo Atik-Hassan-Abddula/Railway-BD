@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
 import { coachRepository } from "@/repositories/coach.repository";
 import { trainRepository } from "@/repositories/train.repository";
@@ -21,7 +22,7 @@ export const coachService = {
     const existing = await coachRepository.findByTrainAndCode(input.trainId, input.code);
     if (existing) throw new ConflictError(`Coach "${input.code}" already exists on this train`);
 
-    return coachRepository.create(input);
+    return coachRepository.create({ ...input, trainId: new Types.ObjectId(input.trainId) });
   },
 
   async update(id: string, input: UpdateCoachInput) {
@@ -40,7 +41,11 @@ export const coachService = {
       throw new ConflictError(`Coach "${code}" already exists on this train`);
     }
 
-    return coachRepository.updateById(id, input);
+    const { trainId: trainIdInput, ...rest } = input;
+    return coachRepository.updateById(id, {
+      ...rest,
+      ...(trainIdInput ? { trainId: new Types.ObjectId(trainIdInput) } : {}),
+    });
   },
 
   async remove(id: string) {

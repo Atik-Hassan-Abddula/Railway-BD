@@ -18,7 +18,7 @@ export const paymentCallbackSchema = z.object({
 });
 
 export const paymentListQuerySchema = paginationSchema.extend({
-  status: z.enum(PAYMENT_STATUS_VALUES as [string, ...string[]]).optional(),
+  status: z.enum(PAYMENT_STATUS_VALUES).optional(),
   bookingId: objectIdSchema.optional(),
 });
 

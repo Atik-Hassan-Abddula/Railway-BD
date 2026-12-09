@@ -9,7 +9,10 @@ export const BOOKING_STATUSES = {
 
 export type BookingStatus = (typeof BOOKING_STATUSES)[keyof typeof BOOKING_STATUSES];
 
-export const BOOKING_STATUS_VALUES = Object.values(BOOKING_STATUSES) as BookingStatus[];
+export const BOOKING_STATUS_VALUES = Object.values(BOOKING_STATUSES) as [
+  BookingStatus,
+  ...BookingStatus[],
+];
 
 export const FINAL_BOOKING_STATUSES: readonly BookingStatus[] = [
   BOOKING_STATUSES.CANCELLED,

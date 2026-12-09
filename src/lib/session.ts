@@ -21,8 +21,11 @@ function normalizeRole(value: unknown): Role {
 
 /** Returns the signed-in user, or `null` when there is no valid session. */
 export async function getCurrentUser(): Promise<CurrentUser | null> {
+  // Read request headers first: this marks the route as dynamic before any
+  // database/env access, so `next build` never tries to connect to MongoDB.
+  const requestHeaders = await headers();
   const auth = await getAuth();
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await auth.api.getSession({ headers: requestHeaders });
   if (!session?.user) return null;
 
   const user = session.user as typeof session.user & { role?: unknown };

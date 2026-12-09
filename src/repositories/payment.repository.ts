@@ -1,4 +1,4 @@
-import type { FilterQuery, UpdateQuery } from "mongoose";
+import type { QueryFilter, UpdateQuery } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { PaymentModel, type Payment } from "@/models/payment.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
@@ -34,8 +34,8 @@ export const paymentRepository = {
 
   async list(params: PaymentListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Payment> = {};
-    if (params.status) filter.status = params.status;
+    const filter: QueryFilter<Payment> = {};
+    if (params.status) filter.status = params.status as Payment["status"];
     if (params.bookingId) filter.bookingId = params.bookingId;
     if (params.userId) filter.userId = params.userId;
 

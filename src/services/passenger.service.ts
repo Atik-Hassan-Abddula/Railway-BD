@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { NotFoundError } from "@/lib/api-error";
 import { bookingRepository } from "@/repositories/booking.repository";
 import type {
@@ -18,14 +19,25 @@ export const passengerService = {
   },
 
   async create(userId: string, input: CreatePassengerInput) {
-    return bookingRepository.createPassengers([{ ...input, userId }]);
+    const { bookingId, ...rest } = input;
+    return bookingRepository.createPassengers([
+      {
+        ...rest,
+        userId,
+        ...(bookingId ? { bookingId: new Types.ObjectId(bookingId) } : {}),
+      },
+    ]);
   },
 
   async update(userId: string, id: string, input: UpdatePassengerInput) {
     const passenger = await bookingRepository.findPassengerById(id);
     if (!passenger || passenger.userId !== userId) throw new NotFoundError("Passenger");
     // TODO: block edits once the passenger belongs to a confirmed booking.
-    return bookingRepository.updatePassenger(id, input);
+    const { bookingId, ...rest } = input;
+    return bookingRepository.updatePassenger(id, {
+      ...rest,
+      ...(bookingId ? { bookingId: new Types.ObjectId(bookingId) } : {}),
+    });
   },
 
   async remove(userId: string, id: string) {

@@ -1,4 +1,4 @@
-import type { FilterQuery } from "mongoose";
+import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TrainModel, type Train } from "@/models/train.model";
 import { buildPaginatedResult, getSkip, searchFilter } from "@/repositories/base.repository";
@@ -14,11 +14,11 @@ interface TrainListParams {
 export const trainRepository = {
   async list(params: TrainListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Train> = {};
+    const filter: QueryFilter<Train> = {};
     const regex = searchFilter(params.search);
     if (regex) filter.$or = [{ name: regex }, { code: regex }];
-    if (params.status) filter.status = params.status;
-    if (params.trainType) filter.trainType = params.trainType;
+    if (params.status) filter.status = params.status as Train["status"];
+    if (params.trainType) filter.trainType = params.trainType as Train["trainType"];
 
     const [items, total] = await Promise.all([
       TrainModel.find(filter)

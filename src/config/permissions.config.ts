@@ -1,4 +1,4 @@
-import { ROLES, type Role } from "@/config/roles.config";
+import type { Role } from "@/config/roles.config";
 
 /**
  * Fine-grained permissions checked on the server. Frontend visibility is

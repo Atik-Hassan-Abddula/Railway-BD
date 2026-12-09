@@ -1,4 +1,4 @@
-import type { FilterQuery } from "mongoose";
+import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { RouteModel, type Route } from "@/models/route.model";
 import { buildPaginatedResult, getSkip, searchFilter } from "@/repositories/base.repository";
@@ -13,7 +13,7 @@ interface RouteListParams {
 export const routeRepository = {
   async list(params: RouteListParams) {
     await connectToDatabase();
-    const filter: FilterQuery<Route> = {};
+    const filter: QueryFilter<Route> = {};
     const regex = searchFilter(params.search);
     if (regex) filter.$or = [{ name: regex }, { code: regex }];
     if (params.stationId) filter["stops.stationId"] = params.stationId;

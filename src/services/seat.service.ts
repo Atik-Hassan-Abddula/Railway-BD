@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
 import { coachRepository } from "@/repositories/coach.repository";
 import { seatRepository } from "@/repositories/seat.repository";
@@ -21,7 +22,7 @@ export const seatService = {
     const existing = await seatRepository.findByCoachAndNumber(input.coachId, input.seatNumber);
     if (existing) throw new ConflictError(`Seat "${input.seatNumber}" already exists in this coach`);
 
-    return seatRepository.create(input);
+    return seatRepository.create({ ...input, coachId: new Types.ObjectId(input.coachId) });
   },
 
   async update(id: string, input: UpdateSeatInput) {
@@ -35,7 +36,11 @@ export const seatService = {
       throw new ConflictError(`Seat "${seatNumber}" already exists in this coach`);
     }
 
-    return seatRepository.updateById(id, input);
+    const { coachId: coachIdInput, ...rest } = input;
+    return seatRepository.updateById(id, {
+      ...rest,
+      ...(coachIdInput ? { coachId: new Types.ObjectId(coachIdInput) } : {}),
+    });
   },
 
   async remove(id: string) {
@@ -65,7 +70,13 @@ export const seatService = {
 
     const created = [];
     for (const seat of toCreate) {
-      created.push(await seatRepository.create(seat));
+      created.push(
+        await seatRepository.create({
+          coachId: coach._id,
+          seatNumber: seat.seatNumber,
+          order: seat.order,
+        }),
+      );
     }
     return { created: created.length, skipped: coach.capacity - toCreate.length };
   },

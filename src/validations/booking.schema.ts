@@ -28,7 +28,7 @@ export const createBookingSchema = z
   });
 
 export const bookingListQuerySchema = paginationSchema.extend({
-  status: z.enum(BOOKING_STATUS_VALUES as [string, ...string[]]).optional(),
+  status: z.enum(BOOKING_STATUS_VALUES).optional(),
   all: z
     .enum(["true", "false"])
     .transform((value) => value === "true")

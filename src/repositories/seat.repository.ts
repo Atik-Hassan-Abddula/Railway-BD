@@ -1,4 +1,4 @@
-import type { FilterQuery } from "mongoose";
+import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { SeatModel, type Seat } from "@/models/seat.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
@@ -6,7 +6,7 @@ import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
 export const seatRepository = {
   async list(params: { page: number; limit: number; coachId?: string }) {
     await connectToDatabase();
-    const filter: FilterQuery<Seat> = {};
+    const filter: QueryFilter<Seat> = {};
     if (params.coachId) filter.coachId = params.coachId;
 
     const [items, total] = await Promise.all([
