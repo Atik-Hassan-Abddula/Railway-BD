@@ -3,6 +3,9 @@ import { Schema, model, models, type InferSchemaType, type Model } from "mongoos
 /**
  * Locks a seat for a booking. One row per seat per journey; the status moves
  * HELD -> CONFIRMED or HELD -> EXPIRED/RELEASED.
+ *
+ * Expired HELD rows are removed by an explicit cleanup job (never by TTL
+ * alone), because removing a row must also restore journey inventory.
  */
 const seatReservationSchema = new Schema(
   {
@@ -26,10 +29,10 @@ const seatReservationSchema = new Schema(
 
 seatReservationSchema.index({ journeyInventoryId: 1, seatId: 1 }, { unique: true });
 seatReservationSchema.index({ bookingId: 1 });
-seatReservationSchema.index(
-  { expiresAt: 1 },
-  { expireAfterSeconds: 0, partialFilterExpression: { status: "HELD" } },
-);
+// Expired holds are cleaned explicitly (see booking.service.ts) so inventory
+// can be restored. A TTL index would silently delete rows without adjusting
+// JourneyInventory.availableSeats.
+seatReservationSchema.index({ status: 1, expiresAt: 1 });
 
 export type SeatReservation = InferSchemaType<typeof seatReservationSchema>;
 

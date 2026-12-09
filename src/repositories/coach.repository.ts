@@ -4,10 +4,11 @@ import { CoachModel, type Coach } from "@/models/coach.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
 
 export const coachRepository = {
-  async list(params: { page: number; limit: number; trainId?: string }) {
+  async list(params: { page: number; limit: number; trainId?: string; trainIds?: string[] }) {
     await connectToDatabase();
     const filter: QueryFilter<Coach> = {};
     if (params.trainId) filter.trainId = params.trainId;
+    if (params.trainIds) filter.trainId = { $in: params.trainIds };
 
     const [items, total] = await Promise.all([
       CoachModel.find(filter)
@@ -34,6 +35,16 @@ export const coachRepository = {
   async listByTrain(trainId: string) {
     await connectToDatabase();
     return CoachModel.find({ trainId, isActive: true }).sort({ order: 1 }).lean();
+  },
+
+  /** Coach IDs belonging to the given trains. */
+  async findIdsByTrainIds(trainIds: string[]) {
+    await connectToDatabase();
+    if (trainIds.length === 0) return [];
+    const coaches = await CoachModel.find({ trainId: { $in: trainIds }, isActive: true })
+      .select("_id")
+      .lean();
+    return coaches.map((coach) => String(coach._id));
   },
 
   async create(data: Partial<Coach>) {

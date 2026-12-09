@@ -68,6 +68,57 @@ export async function getAssignedStationIds(authUserId: string): Promise<string[
 }
 
 /**
+ * Station IDs a user is restricted to, or `null` when the user is not
+ * station-scoped. Passengers keep the existing global read access;
+ * station managers and ticket checkers only see their assigned stations.
+ */
+export async function getStationScopeIds(user: CurrentUser): Promise<string[] | null> {
+  if (user.role !== ROLES.STATION_MANAGER && user.role !== ROLES.TICKET_CHECKER) {
+    return null;
+  }
+  return getAssignedStationIds(user.id);
+}
+
+/**
+ * Admin-only operations (creating stations, coaches, seats, ...) act on
+ * global railway resources, so station-scoped roles are rejected even when
+ * their permission matrix contains the matching permission.
+ */
+export async function requireGlobalPermission(permission: Permission): Promise<CurrentUser> {
+  const user = await requirePermission(permission);
+  if (!GLOBAL_ROLES.includes(user.role)) {
+    throw new ForbiddenError("This action is limited to administrators");
+  }
+  return user;
+}
+
+/**
+ * Ensures a non-global user is assigned to at least one station involved in
+ * an operation. Admins and super admins bypass the check.
+ */
+export async function assertStationScope(
+  user: CurrentUser,
+  stationIds: string[],
+): Promise<void> {
+  if (GLOBAL_ROLES.includes(user.role)) return;
+
+  if (user.role !== ROLES.STATION_MANAGER && user.role !== ROLES.TICKET_CHECKER) {
+    throw new ForbiddenError("You are not allowed to manage railway operations");
+  }
+
+  const uniqueStationIds = [...new Set(stationIds)];
+  if (uniqueStationIds.length === 0) {
+    throw new ForbiddenError("This operation is not linked to a station");
+  }
+
+  const assignedStationIds = await getAssignedStationIds(user.id);
+  const inScope = uniqueStationIds.some((stationId) => assignedStationIds.includes(stationId));
+  if (!inScope) {
+    throw new ForbiddenError("You are not assigned to any station involved in this operation");
+  }
+}
+
+/**
  * Ensures the current user may act on a given station.
  * Admins and super admins are global; station managers and ticket checkers
  * must be assigned to the station in their profile.

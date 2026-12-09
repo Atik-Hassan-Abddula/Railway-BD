@@ -32,6 +32,47 @@ export const paymentRepository = {
     return PaymentModel.findOne({ bookingId }).sort({ createdAt: -1 }).lean();
   },
 
+  async findByValId(valId: string) {
+    await connectToDatabase();
+    return PaymentModel.findOne({ valId }).lean();
+  },
+
+  /**
+   * Claims a payment for completion exactly once. Concurrent callbacks for
+   * the same payment cannot both win this update.
+   */
+  async markPaidIfNotPaid(id: string, update: UpdateQuery<Payment>) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate(
+      { _id: id, status: { $ne: "PAID" } },
+      update,
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /** Updates a payment without ever overwriting a PAID state. */
+  async updateIfNotPaid(id: string, update: UpdateQuery<Payment>) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate(
+      { _id: id, status: { $ne: "PAID" } },
+      update,
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /** Reuses a recently created gateway session instead of opening a new one. */
+  async findReusableInitiated(bookingId: string, since: Date) {
+    await connectToDatabase();
+    return PaymentModel.findOne({
+      bookingId,
+      status: "INITIATED",
+      gatewayPageUrl: { $ne: null },
+      createdAt: { $gte: since },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+  },
+
   async list(params: PaymentListParams) {
     await connectToDatabase();
     const filter: QueryFilter<Payment> = {};

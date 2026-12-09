@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { objectIdSchema, paginationSchema } from "@/validations/common.schema";
+import { dateKeySchema, objectIdSchema, paginationSchema } from "@/validations/common.schema";
 
 const scheduleBaseSchema = z.object({
   trainId: objectIdSchema,
@@ -27,10 +27,7 @@ export const scheduleListQuerySchema = paginationSchema.extend({
   trainId: objectIdSchema.optional(),
   routeId: objectIdSchema.optional(),
   status: z.enum(["SCHEDULED", "DELAYED", "CANCELLED", "COMPLETED"]).optional(),
-  date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  date: dateKeySchema.optional(),
 });
 
 export type CreateScheduleInput = z.infer<typeof createScheduleSchema>;

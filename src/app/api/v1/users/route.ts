@@ -15,7 +15,7 @@ export const GET = withApiHandler(async (request: NextRequest) => {
     return apiSuccess(await userService.listUsers(query));
   }
 
-  return apiSuccess(await userService.getProfile(user.id));
+  return apiSuccess(await userService.ensureProfile(user.id));
 });
 
 export const PATCH = withApiHandler(async (request: NextRequest) => {

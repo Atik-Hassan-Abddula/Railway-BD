@@ -35,6 +35,11 @@ export function getBetterAuthUrl(): string | undefined {
   return optional("BETTER_AUTH_URL");
 }
 
+/** Shared secret required by the internal expiry scheduler endpoint. */
+export function getCronSecret(): string {
+  return required("CRON_SECRET");
+}
+
 /** Public base URL of the app (used for redirects and payment callbacks). */
 export function getAppBaseUrl(): string | undefined {
   const url = optional("APP_BASE_URL") ?? getBetterAuthUrl();

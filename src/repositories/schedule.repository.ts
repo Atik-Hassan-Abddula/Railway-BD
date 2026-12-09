@@ -9,6 +9,7 @@ interface ScheduleListParams {
   limit: number;
   trainId?: string;
   routeId?: string;
+  routeIds?: string[];
   status?: string;
   date?: string;
 }
@@ -19,6 +20,7 @@ export const scheduleRepository = {
     const filter: QueryFilter<Schedule> = {};
     if (params.trainId) filter.trainId = params.trainId;
     if (params.routeId) filter.routeId = params.routeId;
+    if (params.routeIds) filter.routeId = { $in: params.routeIds };
     if (params.status) filter.status = params.status as Schedule["status"];
     if (params.date) {
       const dayStart = parseDateKey(params.date);
@@ -40,6 +42,17 @@ export const scheduleRepository = {
   async findById(id: string) {
     await connectToDatabase();
     return ScheduleModel.findById(id).lean();
+  },
+
+  /** Distinct train IDs used by schedules on the given routes. */
+  async findTrainIdsByRouteIds(routeIds: string[]) {
+    await connectToDatabase();
+    if (routeIds.length === 0) return [];
+    const trainIds = await ScheduleModel.distinct("trainId", {
+      routeId: { $in: routeIds },
+      isActive: true,
+    });
+    return trainIds.map(String);
   },
 
   async create(data: Partial<Schedule>) {

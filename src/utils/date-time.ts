@@ -12,13 +12,29 @@ export function toDateKey(date: Date = new Date()): string {
   }).format(date);
 }
 
+/** Returns true only for a real `YYYY-MM-DD` calendar date. */
+export function isValidDateKey(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 /** Parses a `YYYY-MM-DD` journey date as midnight Bangladesh time. */
 export function parseDateKey(dateKey: string): Date {
-  const parsed = new Date(`${dateKey}T00:00:00${BD_UTC_OFFSET}`);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(`Invalid date key: ${dateKey}`);
+  if (!isValidDateKey(dateKey)) {
+    throw new RangeError(`Invalid date key: ${dateKey}`);
   }
-  return parsed;
+  return new Date(`${dateKey}T00:00:00${BD_UTC_OFFSET}`);
 }
 
 export function startOfJourneyDay(date: Date): Date {

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { unstable_rethrow } from "next/navigation";
 import { ZodError } from "zod";
 import { ApiError, InternalServerError, isApiError, ValidationError } from "@/lib/api-error";
 import { logger } from "@/lib/logger";
@@ -80,6 +81,9 @@ export function withApiHandler<Context = unknown>(
     try {
       return await handler(request, context as Context);
     } catch (error) {
+      // Let Next.js internal control-flow errors (redirect, notFound,
+      // request-time APIs during prerender) propagate untouched.
+      unstable_rethrow(error);
       return handleApiError(error);
     }
   };

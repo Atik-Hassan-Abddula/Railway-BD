@@ -1,12 +1,30 @@
 import { Types } from "mongoose";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
+import { emptyPaginatedResult } from "@/repositories/base.repository";
 import { coachRepository } from "@/repositories/coach.repository";
+import { routeRepository } from "@/repositories/route.repository";
+import { scheduleRepository } from "@/repositories/schedule.repository";
 import { seatRepository } from "@/repositories/seat.repository";
 import type { CreateSeatInput, SeatListQuery, UpdateSeatInput } from "@/validations/seat.schema";
 
 export const seatService = {
-  async list(query: SeatListQuery) {
-    return seatRepository.list(query);
+  async list(query: SeatListQuery, scopeIds: string[] | null = null) {
+    if (!scopeIds) return seatRepository.list(query);
+
+    const routeIds = await routeRepository.findIdsByStationIds(scopeIds);
+    const trainIds =
+      routeIds.length > 0 ? await scheduleRepository.findTrainIdsByRouteIds(routeIds) : [];
+    const coachIds =
+      trainIds.length > 0 ? await coachRepository.findIdsByTrainIds(trainIds) : [];
+
+    if (coachIds.length === 0 || (query.coachId && !coachIds.includes(query.coachId))) {
+      return emptyPaginatedResult(query.page, query.limit);
+    }
+
+    return seatRepository.list({
+      ...query,
+      coachIds: query.coachId ? [query.coachId] : coachIds,
+    });
   },
 
   async getById(id: string) {

@@ -9,6 +9,7 @@ interface StationListParams {
   search?: string;
   district?: string;
   isActive?: boolean;
+  ids?: string[];
 }
 
 export const stationRepository = {
@@ -19,6 +20,7 @@ export const stationRepository = {
     if (regex) filter.$or = [{ name: regex }, { code: regex }, { district: regex }];
     if (params.district) filter.district = params.district;
     if (params.isActive !== undefined) filter.isActive = params.isActive;
+    if (params.ids) filter._id = { $in: params.ids };
 
     const [items, total] = await Promise.all([
       StationModel.find(filter)

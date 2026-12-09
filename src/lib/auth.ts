@@ -1,9 +1,12 @@
 import "server-only";
 import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
+import { APIError } from "better-auth/api";
 import { getAppBaseUrl, getBetterAuthSecret, getBetterAuthUrl } from "@/config/env";
 import { DEFAULT_ROLE } from "@/config/roles.config";
+import { logger } from "@/lib/logger";
 import { getMongoClient, getMongoDb } from "@/lib/mongodb";
+import { userRepository } from "@/repositories/user.repository";
 
 /**
  * Better Auth owns authentication data (user credentials, sessions,
@@ -69,6 +72,29 @@ async function createAuth() {
           before: async (user) => ({
             data: { ...user, role: DEFAULT_ROLE },
           }),
+          after: async (user) => {
+            try {
+              // Idempotent upsert - never overwrites an existing profile.
+              await userRepository.createProfileIfMissing(user.id);
+            } catch (error) {
+              // Do not fail signup after the auth user was created; the
+              // profile is recovered lazily on the next authenticated call.
+              logger.error("Failed to create application profile after signup", error, {
+                authUserId: user.id,
+              });
+            }
+          },
+        },
+        update: {
+          before: async (user) => {
+            // Defense in depth: `input: false` already hides the field from
+            // clients. Role changes must never happen through the auth API.
+            if ("role" in user && user.role !== undefined) {
+              throw new APIError("BAD_REQUEST", {
+                message: "Role changes are not allowed through the authentication API",
+              });
+            }
+          },
         },
       },
     },

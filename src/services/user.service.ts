@@ -1,5 +1,3 @@
-import { connectToDatabase } from "@/lib/mongodb";
-import { StationModel } from "@/models/station.model";
 import { ValidationError } from "@/lib/api-error";
 import { stationRepository } from "@/repositories/station.repository";
 import { userRepository } from "@/repositories/user.repository";
@@ -27,16 +25,15 @@ export const userService = {
     return userRepository.assignStations(authUserId, uniqueIds);
   },
 
-  /** Ensures a profile row exists for a Better Auth user. */
+  /** Ensures a profile row exists without overwriting existing profile data. */
   async ensureProfile(authUserId: string) {
-    await connectToDatabase();
-    return userRepository.upsertByAuthUserId(authUserId, {});
+    return userRepository.createProfileIfMissing(authUserId);
   },
 
   /** Station-scoped access check used by managers/checkers. */
   async getAssignedStations(authUserId: string) {
     const profile = await userRepository.findByAuthUserId(authUserId);
     if (!profile?.stationIds?.length) return [];
-    return StationModel.find({ _id: { $in: profile.stationIds } }).lean();
+    return stationRepository.findByIds(profile.stationIds.map(String));
   },
 };

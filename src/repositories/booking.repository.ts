@@ -1,7 +1,6 @@
 import type { QueryFilter, UpdateQuery } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { BookingModel, type Booking } from "@/models/booking.model";
-import { FareRuleModel } from "@/models/fare-rule.model";
 import { JourneyInventoryModel } from "@/models/journey-inventory.model";
 import { PassengerModel, type Passenger } from "@/models/passenger.model";
 import { SeatReservationModel, type SeatReservation } from "@/models/seat-reservation.model";
@@ -12,6 +11,7 @@ interface BookingListParams {
   limit: number;
   status?: string;
   userId?: string;
+  stationIds?: string[];
 }
 
 interface PassengerListParams {
@@ -47,6 +47,12 @@ export const bookingRepository = {
     const filter: QueryFilter<Booking> = {};
     if (params.status) filter.status = params.status as Booking["status"];
     if (params.userId) filter.userId = params.userId;
+    if (params.stationIds) {
+      filter.$or = [
+        { fromStationId: { $in: params.stationIds } },
+        { toStationId: { $in: params.stationIds } },
+      ];
+    }
 
     const [items, total] = await Promise.all([
       BookingModel.find(filter)
@@ -63,6 +69,39 @@ export const bookingRepository = {
   async updateById(id: string, update: UpdateQuery<Booking>) {
     await connectToDatabase();
     return BookingModel.findByIdAndUpdate(id, update, { new: true, runValidators: true }).lean();
+  },
+
+  /**
+   * Atomically moves a booking between states. Returns null when another
+   * request already changed the status (prevents double processing).
+   */
+  async transitionStatus(
+    id: string,
+    fromStatuses: Booking["status"][],
+    update: UpdateQuery<Booking>,
+  ) {
+    await connectToDatabase();
+    return BookingModel.findOneAndUpdate(
+      { _id: id, status: { $in: fromStatuses } },
+      update,
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /** Confirms a PENDING booking exactly once (payment success path). */
+  async confirmIfPending(id: string) {
+    await connectToDatabase();
+    return BookingModel.findOneAndUpdate(
+      { _id: id, status: "PENDING" },
+      {
+        $set: {
+          status: "CONFIRMED",
+          paymentStatus: "PAID",
+          confirmedAt: new Date(),
+        },
+      },
+      { new: true, runValidators: true },
+    ).lean();
   },
 
   async deleteById(id: string) {
@@ -154,9 +193,33 @@ export const bookingRepository = {
     await connectToDatabase();
     const ids = await SeatReservationModel.find({
       journeyInventoryId: inventoryId,
-      status: { $in: ["HELD", "CONFIRMED"] },
+      $or: [
+        { status: "CONFIRMED" },
+        // Expired HELD rows are ignored even before cleanup runs.
+        { status: "HELD", expiresAt: { $gt: new Date() } },
+      ],
     }).distinct("seatId");
     return ids.map(String);
+  },
+
+  async findExpiredHeldReservations(inventoryId?: string, now: Date = new Date()) {
+    await connectToDatabase();
+    const filter: QueryFilter<SeatReservation> = {
+      status: "HELD",
+      expiresAt: { $lte: now },
+    };
+    if (inventoryId) filter.journeyInventoryId = inventoryId;
+    // Bounded work per run; repeated runs drain the backlog.
+    return SeatReservationModel.find(filter).limit(500).lean();
+  },
+
+  /** Marks held seats as confirmed once their booking has been paid. */
+  async confirmSeatReservations(ids: string[]) {
+    await connectToDatabase();
+    return SeatReservationModel.updateMany(
+      { _id: { $in: ids }, status: "HELD" },
+      { $set: { status: "CONFIRMED", expiresAt: null } },
+    );
   },
 
   async createSeatReservations(docs: Partial<SeatReservation>[]) {
@@ -172,22 +235,5 @@ export const bookingRepository = {
   async deleteSeatReservationsByIds(ids: string[]) {
     await connectToDatabase();
     return SeatReservationModel.deleteMany({ _id: { $in: ids } });
-  },
-
-  // --- Fare rules ---------------------------------------------------------
-
-  async findActiveFareRule(now: Date = new Date()) {
-    await connectToDatabase();
-    return FareRuleModel.findOne({
-      isActive: true,
-      effectiveFrom: { $lte: now },
-      $or: [
-        { effectiveTo: { $exists: false } },
-        { effectiveTo: null },
-        { effectiveTo: { $gte: now } },
-      ],
-    })
-      .sort({ effectiveFrom: -1 })
-      .lean();
   },
 };

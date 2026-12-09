@@ -7,8 +7,11 @@ import type {
 } from "@/validations/station.schema";
 
 export const stationService = {
-  async list(query: StationListQuery) {
-    return stationRepository.list(query);
+  async list(query: StationListQuery, scopeIds: string[] | null = null) {
+    return stationRepository.list({
+      ...query,
+      ...(scopeIds ? { ids: scopeIds } : {}),
+    });
   },
 
   async getById(id: string) {

@@ -12,32 +12,84 @@ import {
   ServiceUnavailableError,
   ValidationError,
 } from "@/lib/api-error";
+import { logger } from "@/lib/logger";
 import { hasPermission } from "@/lib/permissions";
-import type { CurrentUser } from "@/lib/session";
+import { getStationScopeIds, type CurrentUser } from "@/lib/session";
 import { bookingRepository } from "@/repositories/booking.repository";
 import { coachRepository } from "@/repositories/coach.repository";
 import { routeRepository } from "@/repositories/route.repository";
 import { scheduleRepository } from "@/repositories/schedule.repository";
 import { seatRepository } from "@/repositories/seat.repository";
+import { trainRepository } from "@/repositories/train.repository";
+import { fareRuleService } from "@/services/fare-rule.service";
 import { generateBookingReference } from "@/utils/booking-reference";
-import { parseDateKey, startOfJourneyDay } from "@/utils/date-time";
+import { parseDateKey, startOfJourneyDay, toDateKey } from "@/utils/date-time";
 import type { BookingListQuery, CancelBookingInput, CreateBookingInput } from "@/validations/booking.schema";
 
 const HOLD_DURATION_MINUTES = 10;
 
-async function calculateFare(distanceKm: number, passengerCount: number): Promise<number> {
-  const fareRule = await bookingRepository.findActiveFareRule();
-  if (!fareRule) {
-    throw new ServiceUnavailableError(
-      "Fare rules are not configured yet. Add a fare rule before accepting bookings.",
-    );
+interface ReservationLike {
+  _id: unknown;
+  journeyInventoryId: unknown;
+  status?: string;
+}
+
+/**
+ * Deletes HELD reservations and restores inventory by the number of rows
+ * actually deleted. `deletedCount` makes this safe if another request has
+ * already removed some of the rows (no double inventory release).
+ */
+async function releaseReservations(reservations: ReservationLike[]): Promise<number> {
+  const byInventory = new Map<string, string[]>();
+
+  for (const reservation of reservations) {
+    if (reservation.status === "CONFIRMED") continue;
+    const inventoryId = String(reservation.journeyInventoryId);
+    const ids = byInventory.get(inventoryId) ?? [];
+    ids.push(String(reservation._id));
+    byInventory.set(inventoryId, ids);
   }
 
-  const base = Math.max(fareRule.minimumFare ?? 0, fareRule.baseRatePerKm * distanceKm);
-  const withReservation = base + (fareRule.reservationCharge ?? 0);
-  const withVat = withReservation * (1 + (fareRule.vatPercent ?? 0) / 100);
+  let released = 0;
+  for (const [inventoryId, ids] of byInventory) {
+    const result = await bookingRepository.deleteSeatReservationsByIds(ids);
+    if (result.deletedCount > 0) {
+      await bookingRepository.releaseInventorySeats(inventoryId, result.deletedCount);
+      released += result.deletedCount;
+    }
+  }
+  return released;
+}
 
-  return Math.round(withVat) * passengerCount;
+/**
+ * Removes expired HELD reservations and restores inventory.
+ * Seats that belong to an already-confirmed booking are promoted to
+ * CONFIRMED instead of being released. When `inventoryId` is omitted the
+ * sweep runs globally (bounded per call).
+ */
+async function sweepExpiredHolds(inventoryId?: string): Promise<number> {
+  const expired = await bookingRepository.findExpiredHeldReservations(inventoryId);
+  if (expired.length === 0) return 0;
+
+  const confirmedReservationIds: string[] = [];
+  const releasable: typeof expired = [];
+
+  for (const reservation of expired) {
+    if (reservation.bookingId) {
+      const booking = await bookingRepository.findById(String(reservation.bookingId));
+      if (booking && (booking.status === "CONFIRMED" || booking.status === "COMPLETED")) {
+        confirmedReservationIds.push(String(reservation._id));
+        continue;
+      }
+    }
+    releasable.push(reservation);
+  }
+
+  if (confirmedReservationIds.length > 0) {
+    await bookingRepository.confirmSeatReservations(confirmedReservationIds);
+  }
+
+  return releaseReservations(releasable);
 }
 
 export const bookingService = {
@@ -51,6 +103,19 @@ export const bookingService = {
   async create(user: CurrentUser, input: CreateBookingInput) {
     const schedule = await scheduleRepository.findById(input.scheduleId);
     if (!schedule) throw new NotFoundError("Schedule");
+
+    if (schedule.status === "CANCELLED") {
+      throw new ValidationError("This schedule is cancelled");
+    }
+    if (schedule.departureAt.getTime() <= Date.now()) {
+      throw new ValidationError("This schedule has already departed");
+    }
+
+    // A booking belongs to the schedule's actual departure day, not an
+    // arbitrary date chosen by the client.
+    if (input.journeyDate !== toDateKey(schedule.departureAt)) {
+      throw new ValidationError("Journey date must match the schedule departure date");
+    }
 
     const route = await routeRepository.findById(String(schedule.routeId));
     if (!route) throw new NotFoundError("Route");
@@ -74,12 +139,19 @@ export const bookingService = {
       throw new ServiceUnavailableError("Seat inventory is not available for this journey yet");
     }
 
+    // Restore inventory from abandoned holds before selecting seats.
+    await sweepExpiredHolds(String(inventory._id));
+
     const coaches = await coachRepository.listByTrain(String(schedule.trainId));
-    const seatChoices: { seatId: Types.ObjectId; seatNumber: string }[] = [];
+    const seatChoices: { seatId: Types.ObjectId; seatNumber: string; coachType: string }[] = [];
     for (const coach of coaches) {
       const seats = await seatRepository.listByCoach(String(coach._id));
       for (const seat of seats) {
-        seatChoices.push({ seatId: seat._id, seatNumber: seat.seatNumber });
+        seatChoices.push({
+          seatId: seat._id,
+          seatNumber: seat.seatNumber,
+          coachType: coach.coachType,
+        });
       }
     }
     if (seatChoices.length === 0) {
@@ -94,7 +166,16 @@ export const bookingService = {
     const selectedSeats = availableSeats.slice(0, input.passengers.length);
 
     const distanceKm = Math.abs(toStop.distanceKm - fromStop.distanceKm);
-    const totalAmount = await calculateFare(distanceKm, input.passengers.length);
+    const train = await trainRepository.findById(String(schedule.trainId));
+    const coachTypes = new Set(selectedSeats.map((seat) => seat.coachType));
+    const fare = await fareRuleService.calculateFare({
+      distanceKm,
+      passengerCount: input.passengers.length,
+      trainType: train?.trainType,
+      coachType: coachTypes.size === 1 ? [...coachTypes][0] : undefined,
+      fareMultiplier: schedule.fareMultiplier,
+    });
+    const totalAmount = fare.totalAmount;
 
     const seatsReserved = await bookingRepository.reserveInventorySeats(
       String(inventory._id),
@@ -181,11 +262,15 @@ export const bookingService = {
 
   async list(user: CurrentUser, query: BookingListQuery) {
     const canReadAll = hasPermission(user.role, PERMISSIONS.BOOKING_READ_ALL);
+    const stationScope = await getStationScopeIds(user);
+    const filterByStation = Boolean(query.all && canReadAll && stationScope !== null);
+
     return bookingRepository.list({
       page: query.page,
       limit: query.limit,
       status: query.status,
       userId: query.all && canReadAll ? undefined : user.id,
+      stationIds: filterByStation ? (stationScope ?? []) : undefined,
     });
   },
 
@@ -193,9 +278,23 @@ export const bookingService = {
     const booking = await bookingRepository.findById(id);
     if (!booking) throw new NotFoundError("Booking");
 
-    if (booking.userId !== user.id && !hasPermission(user.role, PERMISSIONS.BOOKING_READ_ALL)) {
-      throw new ForbiddenError("You cannot access this booking");
+    if (booking.userId !== user.id) {
+      if (!hasPermission(user.role, PERMISSIONS.BOOKING_READ_ALL)) {
+        throw new ForbiddenError("You cannot access this booking");
+      }
+
+      const stationScope = await getStationScopeIds(user);
+      if (stationScope !== null) {
+        const bookingStationIds = [
+          String(booking.fromStationId),
+          String(booking.toStationId),
+        ];
+        if (!bookingStationIds.some((stationId) => stationScope.includes(stationId))) {
+          throw new ForbiddenError("This booking is not associated with your stations");
+        }
+      }
     }
+
     return booking;
   },
 
@@ -215,49 +314,87 @@ export const bookingService = {
       );
     }
 
-    const reservationIds = booking.seatReservationIds.map(String);
-    const reservations = await bookingRepository.findSeatReservationsByIds(reservationIds);
-    if (reservations.length > 0) {
-      await bookingRepository.releaseInventorySeats(
-        String(reservations[0].journeyInventoryId),
-        reservations.length,
-      );
-      await bookingRepository.deleteSeatReservationsByIds(reservationIds);
+    // Only one request can win the PENDING -> CANCELLED transition.
+    const claimed = await bookingRepository.transitionStatus(
+      id,
+      [BOOKING_STATUSES.PENDING],
+      {
+        $set: {
+          status: BOOKING_STATUSES.CANCELLED,
+          cancelledAt: new Date(),
+          cancellationReason: input.reason,
+        },
+      },
+    );
+
+    if (!claimed) {
+      const current = await bookingRepository.findById(id);
+      if (
+        current &&
+        FINAL_BOOKING_STATUSES.includes(current.status as (typeof FINAL_BOOKING_STATUSES)[number])
+      ) {
+        return current;
+      }
+      throw new ConflictError("Booking could not be cancelled in its current state");
     }
 
-    return bookingRepository.updateById(id, {
-      $set: {
-        status: BOOKING_STATUSES.CANCELLED,
-        cancelledAt: new Date(),
-        cancellationReason: input.reason,
-      },
-    });
+    try {
+      const reservations = await bookingRepository.findSeatReservationsByIds(
+        claimed.seatReservationIds.map(String),
+      );
+      await releaseReservations(reservations);
+    } catch (error) {
+      // The booking is already cancelled; inventory reconciliation is needed.
+      logger.error("Failed to release seats for a cancelled booking", error, {
+        bookingId: id,
+      });
+    }
+
+    return claimed;
   },
 
   /**
-   * Releases expired PENDING bookings. Intended to be called by a cron job
-   * (`TODO`: wire this to a scheduled job or `after()` hook).
+   * Releases expired PENDING bookings and their seat holds.
+   * Safe to run concurrently: each booking is claimed atomically.
+   *
+   * `TODO`: wire this to a scheduled job (cron / hosting scheduler). It is
+   * also invoked lazily by the hold cleanup during booking creation.
    */
   async expirePendingBookings() {
-    const expired = await bookingRepository.findExpiredPending();
-    let released = 0;
+    const expiredBookings = await bookingRepository.findExpiredPending();
+    let expired = 0;
+    let releasedSeats = 0;
 
-    for (const booking of expired) {
-      const reservationIds = booking.seatReservationIds.map(String);
-      const reservations = await bookingRepository.findSeatReservationsByIds(reservationIds);
-      if (reservations.length > 0) {
-        await bookingRepository.releaseInventorySeats(
-          String(reservations[0].journeyInventoryId),
-          reservations.length,
+    for (const booking of expiredBookings) {
+      const claimed = await bookingRepository.transitionStatus(
+        String(booking._id),
+        [BOOKING_STATUSES.PENDING],
+        { $set: { status: BOOKING_STATUSES.EXPIRED } },
+      );
+      if (!claimed) continue;
+      expired += 1;
+
+      try {
+        const reservations = await bookingRepository.findSeatReservationsByIds(
+          claimed.seatReservationIds.map(String),
         );
-        await bookingRepository.deleteSeatReservationsByIds(reservationIds);
+        releasedSeats += await releaseReservations(reservations);
+      } catch (error) {
+        logger.error("Failed to release seats for an expired booking", error, {
+          bookingId: String(booking._id),
+        });
       }
-      await bookingRepository.updateById(String(booking._id), {
-        $set: { status: BOOKING_STATUSES.EXPIRED },
-      });
-      released += 1;
     }
 
-    return { released };
+    return { expired, releasedSeats };
+  },
+
+  /**
+   * Releases expired seat holds that were not covered by a booking state
+   * change (e.g. a process crashed after holding seats). Idempotent and safe
+   * to run concurrently because inventory is restored from `deletedCount`.
+   */
+  async cleanupExpiredHolds() {
+    return sweepExpiredHolds();
   },
 };

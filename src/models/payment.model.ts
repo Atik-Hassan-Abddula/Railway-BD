@@ -12,7 +12,7 @@ const paymentSchema = new Schema(
     /** SSLCommerz `tran_id` - unique per payment attempt. */
     transactionId: { type: String, unique: true, sparse: true, trim: true },
     gatewayPageUrl: { type: String, trim: true },
-    valId: { type: String, trim: true },
+    valId: { type: String, trim: true, unique: true, sparse: true },
     bankTransactionId: { type: String, trim: true },
     cardType: { type: String, trim: true },
     gatewayResponse: { type: Schema.Types.Mixed },

@@ -35,6 +35,16 @@ export const routeRepository = {
     return RouteModel.findById(id).lean();
   },
 
+  /** Route IDs that include at least one of the given stations. */
+  async findIdsByStationIds(stationIds: string[]) {
+    await connectToDatabase();
+    if (stationIds.length === 0) return [];
+    const routes = await RouteModel.find({ "stops.stationId": { $in: stationIds } })
+      .select("_id")
+      .lean();
+    return routes.map((route) => String(route._id));
+  },
+
   async create(data: Partial<Route>) {
     await connectToDatabase();
     return RouteModel.create(data);

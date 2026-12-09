@@ -33,6 +33,12 @@ export const PERMISSIONS = {
   BOOKING_MANAGE: "booking:manage",
   BOOKING_CHECK: "booking:check",
 
+  INVENTORY_READ: "inventory:read",
+  INVENTORY_MANAGE: "inventory:manage",
+
+  FARE_READ: "fare:read",
+  FARE_MANAGE: "fare:manage",
+
   PAYMENT_READ_SELF: "payment:read:self",
   PAYMENT_MANAGE: "payment:manage",
 
@@ -71,6 +77,7 @@ const STATION_MANAGER_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.SEAT_MANAGE,
   PERMISSIONS.BOOKING_READ_ALL,
   PERMISSIONS.BOOKING_CHECK,
+  PERMISSIONS.FARE_READ,
 ];
 
 const TICKET_CHECKER_PERMISSIONS: readonly Permission[] = [
@@ -90,6 +97,9 @@ const ADMIN_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.PAYMENT_MANAGE,
   PERMISSIONS.REFUND_MANAGE,
   PERMISSIONS.AUDIT_READ,
+  PERMISSIONS.INVENTORY_READ,
+  PERMISSIONS.INVENTORY_MANAGE,
+  PERMISSIONS.FARE_MANAGE,
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {

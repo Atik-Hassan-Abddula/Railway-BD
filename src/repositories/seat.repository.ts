@@ -4,10 +4,11 @@ import { SeatModel, type Seat } from "@/models/seat.model";
 import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
 
 export const seatRepository = {
-  async list(params: { page: number; limit: number; coachId?: string }) {
+  async list(params: { page: number; limit: number; coachId?: string; coachIds?: string[] }) {
     await connectToDatabase();
     const filter: QueryFilter<Seat> = {};
     if (params.coachId) filter.coachId = params.coachId;
+    if (params.coachIds) filter.coachId = { $in: params.coachIds };
 
     const [items, total] = await Promise.all([
       SeatModel.find(filter)

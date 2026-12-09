@@ -15,6 +15,19 @@ export const userRepository = {
     return UserProfileModel.findOne({ authUserId }).lean();
   },
 
+  /**
+   * Creates the application profile only when it is missing.
+   * `$setOnInsert` guarantees an existing profile is never overwritten.
+   */
+  async createProfileIfMissing(authUserId: string) {
+    await connectToDatabase();
+    return UserProfileModel.findOneAndUpdate(
+      { authUserId },
+      { $setOnInsert: { authUserId, isActive: true, stationIds: [] } },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    ).lean();
+  },
+
   async upsertByAuthUserId(authUserId: string, data: UserProfileUpdate) {
     await connectToDatabase();
     return UserProfileModel.findOneAndUpdate(

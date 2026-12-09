@@ -1,12 +1,28 @@
 import { Types } from "mongoose";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
+import { emptyPaginatedResult } from "@/repositories/base.repository";
 import { coachRepository } from "@/repositories/coach.repository";
+import { routeRepository } from "@/repositories/route.repository";
+import { scheduleRepository } from "@/repositories/schedule.repository";
 import { trainRepository } from "@/repositories/train.repository";
 import type { CoachListQuery, CreateCoachInput, UpdateCoachInput } from "@/validations/coach.schema";
 
 export const coachService = {
-  async list(query: CoachListQuery) {
-    return coachRepository.list(query);
+  async list(query: CoachListQuery, scopeIds: string[] | null = null) {
+    if (!scopeIds) return coachRepository.list(query);
+
+    const routeIds = await routeRepository.findIdsByStationIds(scopeIds);
+    const trainIds =
+      routeIds.length > 0 ? await scheduleRepository.findTrainIdsByRouteIds(routeIds) : [];
+
+    if (trainIds.length === 0 || (query.trainId && !trainIds.includes(query.trainId))) {
+      return emptyPaginatedResult(query.page, query.limit);
+    }
+
+    return coachRepository.list({
+      ...query,
+      trainIds: query.trainId ? [query.trainId] : trainIds,
+    });
   },
 
   async getById(id: string) {
