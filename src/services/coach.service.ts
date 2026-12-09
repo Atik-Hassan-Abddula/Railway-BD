@@ -1,0 +1,52 @@
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
+import { coachRepository } from "@/repositories/coach.repository";
+import { trainRepository } from "@/repositories/train.repository";
+import type { CoachListQuery, CreateCoachInput, UpdateCoachInput } from "@/validations/coach.schema";
+
+export const coachService = {
+  async list(query: CoachListQuery) {
+    return coachRepository.list(query);
+  },
+
+  async getById(id: string) {
+    const coach = await coachRepository.findById(id);
+    if (!coach) throw new NotFoundError("Coach");
+    return coach;
+  },
+
+  async create(input: CreateCoachInput) {
+    const train = await trainRepository.findById(input.trainId);
+    if (!train) throw new ValidationError("Train does not exist");
+
+    const existing = await coachRepository.findByTrainAndCode(input.trainId, input.code);
+    if (existing) throw new ConflictError(`Coach "${input.code}" already exists on this train`);
+
+    return coachRepository.create(input);
+  },
+
+  async update(id: string, input: UpdateCoachInput) {
+    const coach = await coachRepository.findById(id);
+    if (!coach) throw new NotFoundError("Coach");
+
+    if (input.trainId) {
+      const train = await trainRepository.findById(input.trainId);
+      if (!train) throw new ValidationError("Train does not exist");
+    }
+
+    const trainId = input.trainId ?? String(coach.trainId);
+    const code = input.code ?? coach.code;
+    const byCode = await coachRepository.findByTrainAndCode(trainId, code);
+    if (byCode && String(byCode._id) !== id) {
+      throw new ConflictError(`Coach "${code}" already exists on this train`);
+    }
+
+    return coachRepository.updateById(id, input);
+  },
+
+  async remove(id: string) {
+    const coach = await coachRepository.findById(id);
+    if (!coach) throw new NotFoundError("Coach");
+    // TODO: block deletion when seats or reservations reference it.
+    return coachRepository.deleteById(id);
+  },
+};

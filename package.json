@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "better-auth": "^1.7.30",
-    "mongodb": "^7.10.0",
+    "mongodb": "~7.9.1",
     "mongoose": "^9.13.3",
     "next": "16.5.1",
     "react": "19.3.1",

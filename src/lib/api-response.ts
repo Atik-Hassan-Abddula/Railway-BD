@@ -75,7 +75,7 @@ export function handleApiError(error: unknown): NextResponse<ApiResponse<never>>
  */
 export function withApiHandler<Context = unknown>(
   handler: (request: NextRequest, context: Context) => Promise<Response>,
-): (request: NextRequest, context: Context) => Promise<Response> {
+): (request: NextRequest, context?: Context) => Promise<Response> {
   return async (request, context) => {
     try {
       return await handler(request, context);
