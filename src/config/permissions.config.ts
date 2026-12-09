@@ -1,0 +1,101 @@
+import { ROLES, type Role } from "@/config/roles.config";
+
+/**
+ * Fine-grained permissions checked on the server. Frontend visibility is
+ * never a security boundary.
+ */
+export const PERMISSIONS = {
+  USER_READ_SELF: "user:read:self",
+  USER_UPDATE_SELF: "user:update:self",
+  USER_MANAGE: "user:manage",
+
+  STATION_READ: "station:read",
+  STATION_MANAGE: "station:manage",
+
+  TRAIN_READ: "train:read",
+  TRAIN_MANAGE: "train:manage",
+
+  ROUTE_READ: "route:read",
+  ROUTE_MANAGE: "route:manage",
+
+  SCHEDULE_READ: "schedule:read",
+  SCHEDULE_MANAGE: "schedule:manage",
+
+  COACH_READ: "coach:read",
+  COACH_MANAGE: "coach:manage",
+
+  SEAT_READ: "seat:read",
+  SEAT_MANAGE: "seat:manage",
+
+  BOOKING_CREATE: "booking:create",
+  BOOKING_READ_SELF: "booking:read:self",
+  BOOKING_READ_ALL: "booking:read:all",
+  BOOKING_MANAGE: "booking:manage",
+  BOOKING_CHECK: "booking:check",
+
+  PAYMENT_READ_SELF: "payment:read:self",
+  PAYMENT_MANAGE: "payment:manage",
+
+  REFUND_REQUEST: "refund:request",
+  REFUND_MANAGE: "refund:manage",
+
+  NOTIFICATION_READ_SELF: "notification:read:self",
+
+  AUDIT_READ: "audit:read",
+  SYSTEM_MANAGE: "system:manage",
+} as const;
+
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+const PASSENGER_PERMISSIONS: readonly Permission[] = [
+  PERMISSIONS.USER_READ_SELF,
+  PERMISSIONS.USER_UPDATE_SELF,
+  PERMISSIONS.STATION_READ,
+  PERMISSIONS.TRAIN_READ,
+  PERMISSIONS.ROUTE_READ,
+  PERMISSIONS.SCHEDULE_READ,
+  PERMISSIONS.COACH_READ,
+  PERMISSIONS.SEAT_READ,
+  PERMISSIONS.BOOKING_CREATE,
+  PERMISSIONS.BOOKING_READ_SELF,
+  PERMISSIONS.PAYMENT_READ_SELF,
+  PERMISSIONS.REFUND_REQUEST,
+  PERMISSIONS.NOTIFICATION_READ_SELF,
+];
+
+const STATION_MANAGER_PERMISSIONS: readonly Permission[] = [
+  ...PASSENGER_PERMISSIONS,
+  PERMISSIONS.STATION_MANAGE,
+  PERMISSIONS.SCHEDULE_MANAGE,
+  PERMISSIONS.COACH_MANAGE,
+  PERMISSIONS.SEAT_MANAGE,
+  PERMISSIONS.BOOKING_READ_ALL,
+  PERMISSIONS.BOOKING_CHECK,
+];
+
+const TICKET_CHECKER_PERMISSIONS: readonly Permission[] = [
+  PERMISSIONS.USER_READ_SELF,
+  PERMISSIONS.STATION_READ,
+  PERMISSIONS.SCHEDULE_READ,
+  PERMISSIONS.BOOKING_CHECK,
+  PERMISSIONS.NOTIFICATION_READ_SELF,
+];
+
+const ADMIN_PERMISSIONS: readonly Permission[] = [
+  ...STATION_MANAGER_PERMISSIONS,
+  PERMISSIONS.USER_MANAGE,
+  PERMISSIONS.TRAIN_MANAGE,
+  PERMISSIONS.ROUTE_MANAGE,
+  PERMISSIONS.BOOKING_MANAGE,
+  PERMISSIONS.PAYMENT_MANAGE,
+  PERMISSIONS.REFUND_MANAGE,
+  PERMISSIONS.AUDIT_READ,
+];
+
+export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
+  PASSENGER: PASSENGER_PERMISSIONS,
+  STATION_MANAGER: STATION_MANAGER_PERMISSIONS,
+  TICKET_CHECKER: TICKET_CHECKER_PERMISSIONS,
+  ADMIN: ADMIN_PERMISSIONS,
+  SUPER_ADMIN: Object.values(PERMISSIONS),
+};

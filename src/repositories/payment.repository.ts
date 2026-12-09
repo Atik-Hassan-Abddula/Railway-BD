@@ -1,0 +1,66 @@
+import type { FilterQuery, UpdateQuery } from "mongoose";
+import { connectToDatabase } from "@/lib/mongodb";
+import { PaymentModel, type Payment } from "@/models/payment.model";
+import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
+
+interface PaymentListParams {
+  page: number;
+  limit: number;
+  status?: string;
+  bookingId?: string;
+  userId?: string;
+}
+
+export const paymentRepository = {
+  async create(data: Partial<Payment>) {
+    await connectToDatabase();
+    return PaymentModel.create(data);
+  },
+
+  async findById(id: string) {
+    await connectToDatabase();
+    return PaymentModel.findById(id).lean();
+  },
+
+  async findByTransactionId(transactionId: string) {
+    await connectToDatabase();
+    return PaymentModel.findOne({ transactionId }).lean();
+  },
+
+  async findByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return PaymentModel.findOne({ bookingId }).sort({ createdAt: -1 }).lean();
+  },
+
+  async list(params: PaymentListParams) {
+    await connectToDatabase();
+    const filter: FilterQuery<Payment> = {};
+    if (params.status) filter.status = params.status;
+    if (params.bookingId) filter.bookingId = params.bookingId;
+    if (params.userId) filter.userId = params.userId;
+
+    const [items, total] = await Promise.all([
+      PaymentModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(getSkip(params.page, params.limit))
+        .limit(params.limit)
+        .lean(),
+      PaymentModel.countDocuments(filter),
+    ]);
+
+    return buildPaginatedResult(items, total, params.page, params.limit);
+  },
+
+  async updateById(id: string, update: UpdateQuery<Payment>) {
+    await connectToDatabase();
+    return PaymentModel.findByIdAndUpdate(id, update, { new: true, runValidators: true }).lean();
+  },
+
+  async updateByTransactionId(transactionId: string, update: UpdateQuery<Payment>) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate({ transactionId }, update, {
+      new: true,
+      runValidators: true,
+    }).lean();
+  },
+};

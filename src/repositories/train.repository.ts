@@ -1,0 +1,59 @@
+import type { FilterQuery } from "mongoose";
+import { connectToDatabase } from "@/lib/mongodb";
+import { TrainModel, type Train } from "@/models/train.model";
+import { buildPaginatedResult, getSkip, searchFilter } from "@/repositories/base.repository";
+
+interface TrainListParams {
+  page: number;
+  limit: number;
+  search?: string;
+  status?: string;
+  trainType?: string;
+}
+
+export const trainRepository = {
+  async list(params: TrainListParams) {
+    await connectToDatabase();
+    const filter: FilterQuery<Train> = {};
+    const regex = searchFilter(params.search);
+    if (regex) filter.$or = [{ name: regex }, { code: regex }];
+    if (params.status) filter.status = params.status;
+    if (params.trainType) filter.trainType = params.trainType;
+
+    const [items, total] = await Promise.all([
+      TrainModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(getSkip(params.page, params.limit))
+        .limit(params.limit)
+        .lean(),
+      TrainModel.countDocuments(filter),
+    ]);
+
+    return buildPaginatedResult(items, total, params.page, params.limit);
+  },
+
+  async findById(id: string) {
+    await connectToDatabase();
+    return TrainModel.findById(id).lean();
+  },
+
+  async findByCode(code: string) {
+    await connectToDatabase();
+    return TrainModel.findOne({ code: code.toUpperCase() }).lean();
+  },
+
+  async create(data: Partial<Train>) {
+    await connectToDatabase();
+    return TrainModel.create(data);
+  },
+
+  async updateById(id: string, data: Partial<Train>) {
+    await connectToDatabase();
+    return TrainModel.findByIdAndUpdate(id, data, { new: true, runValidators: true }).lean();
+  },
+
+  async deleteById(id: string) {
+    await connectToDatabase();
+    return TrainModel.findByIdAndDelete(id).lean();
+  },
+};
