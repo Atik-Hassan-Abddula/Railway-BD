@@ -42,9 +42,27 @@ export const seatRepository = {
     return SeatModel.find({ coachId, isActive: true }).sort({ order: 1 }).lean();
   },
 
+  /** Every seat of a coach, including inactive ones (number uniqueness). */
+  async listAllByCoach(coachId: string) {
+    await connectToDatabase();
+    return SeatModel.find({ coachId }).sort({ order: 1 }).lean();
+  },
+
+  async countByCoachId(coachId: string) {
+    await connectToDatabase();
+    return SeatModel.countDocuments({ coachId });
+  },
+
   async create(data: Partial<Seat>) {
     await connectToDatabase();
     return SeatModel.create(data);
+  },
+
+  async createMany(docs: Partial<Seat>[]) {
+    await connectToDatabase();
+    // Unordered so every non-duplicate is attempted; the caller interprets
+    // the bulk result instead of trusting a partial insert.
+    return SeatModel.insertMany(docs, { ordered: false });
   },
 
   async updateById(id: string, data: Partial<Seat>) {

@@ -4,6 +4,7 @@ import { emptyPaginatedResult } from "@/repositories/base.repository";
 import { coachRepository } from "@/repositories/coach.repository";
 import { routeRepository } from "@/repositories/route.repository";
 import { scheduleRepository } from "@/repositories/schedule.repository";
+import { seatRepository } from "@/repositories/seat.repository";
 import { trainRepository } from "@/repositories/train.repository";
 import type { CoachListQuery, CreateCoachInput, UpdateCoachInput } from "@/validations/coach.schema";
 
@@ -50,6 +51,23 @@ export const coachService = {
       if (!train) throw new ValidationError("Train does not exist");
     }
 
+    const trainChanged =
+      input.trainId !== undefined && input.trainId !== String(coach.trainId);
+
+    // Seats and their reservations belong to the coach: they cannot follow it
+    // to another train, and a capacity below the existing seat count would
+    // silently invalidate seats. Seats are never deleted automatically.
+    const seatCount =
+      trainChanged || input.capacity !== undefined
+        ? await seatRepository.countByCoachId(id)
+        : 0;
+    if (trainChanged && seatCount > 0) {
+      throw new ConflictError("Coach cannot move to another train while seats reference it");
+    }
+    if (input.capacity !== undefined && input.capacity < seatCount) {
+      throw new ConflictError("Coach capacity cannot be lower than its existing seat count");
+    }
+
     const trainId = input.trainId ?? String(coach.trainId);
     const code = input.code ?? coach.code;
     const byCode = await coachRepository.findByTrainAndCode(trainId, code);
@@ -67,7 +85,13 @@ export const coachService = {
   async remove(id: string) {
     const coach = await coachRepository.findById(id);
     if (!coach) throw new NotFoundError("Coach");
-    // TODO: block deletion when seats or reservations reference it.
+
+    // Seats carry reservations and passenger assignments; no cascade delete.
+    const seats = await seatRepository.countByCoachId(id);
+    if (seats > 0) {
+      throw new ConflictError("Coach cannot be deleted while seats reference it");
+    }
+
     return coachRepository.deleteById(id);
   },
 };

@@ -1,5 +1,8 @@
 import { ConflictError, NotFoundError } from "@/lib/api-error";
+import { bookingRepository } from "@/repositories/booking.repository";
+import { routeRepository } from "@/repositories/route.repository";
 import { stationRepository } from "@/repositories/station.repository";
+import { userRepository } from "@/repositories/user.repository";
 import type {
   CreateStationInput,
   StationListQuery,
@@ -43,7 +46,19 @@ export const stationService = {
   async remove(id: string) {
     const station = await stationRepository.findById(id);
     if (!station) throw new NotFoundError("Station");
-    // TODO: block deletion when routes, schedules or bookings reference it.
+
+    // Routes, bookings and staff assignments all reference the station.
+    const [routes, bookings, profiles] = await Promise.all([
+      routeRepository.countByStationId(id),
+      bookingRepository.countByStationId(id),
+      userRepository.countByStationId(id),
+    ]);
+    if (routes > 0 || bookings > 0 || profiles > 0) {
+      throw new ConflictError(
+        "Station cannot be deleted while routes, bookings or user assignments reference it",
+      );
+    }
+
     return stationRepository.deleteById(id);
   },
 };

@@ -54,7 +54,7 @@ export function toApiError(error: unknown): ApiError {
   }
 
   if (isMongoDuplicateKeyError(error)) {
-    return new ApiError(409, "CONFLICT", "A record with the same unique value already exists", error.keyValue);
+    return new ApiError(409, "CONFLICT", "A record with the same unique value already exists");
   }
 
   return new InternalServerError();

@@ -44,6 +44,16 @@ export const scheduleRepository = {
     return ScheduleModel.findById(id).lean();
   },
 
+  async countByTrainId(trainId: string) {
+    await connectToDatabase();
+    return ScheduleModel.countDocuments({ trainId });
+  },
+
+  async countByRouteId(routeId: string) {
+    await connectToDatabase();
+    return ScheduleModel.countDocuments({ routeId });
+  },
+
   /** Distinct train IDs used by schedules on the given routes. */
   async findTrainIdsByRouteIds(routeIds: string[]) {
     await connectToDatabase();

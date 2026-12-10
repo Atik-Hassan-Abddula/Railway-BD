@@ -1,10 +1,23 @@
 import { z } from "zod";
+import { ASSIGNABLE_ROLES } from "@/config/roles.config";
 import { objectIdSchema, paginationSchema, phoneSchema, searchSchema } from "@/validations/common.schema";
 
 export const updateProfileSchema = z.object({
   phone: phoneSchema.optional(),
   address: z.string().trim().max(300).optional(),
 });
+
+/**
+ * Administrative role assignment. SUPER_ADMIN is not part of the enum, so it
+ * is rejected before reaching the service.
+ */
+export const assignRoleSchema = z.object({
+  userId: objectIdSchema,
+  role: z.enum(ASSIGNABLE_ROLES),
+  stationIds: z.array(objectIdSchema).max(50).optional(),
+});
+
+export type AssignRoleInput = z.infer<typeof assignRoleSchema>;
 
 export const assignStationsSchema = z.object({
   stationIds: z.array(objectIdSchema).max(50),

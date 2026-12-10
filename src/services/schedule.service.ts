@@ -1,7 +1,9 @@
 import { Types } from "mongoose";
-import { NotFoundError, ValidationError } from "@/lib/api-error";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
 import { assertStationScope, type CurrentUser } from "@/lib/session";
 import { emptyPaginatedResult } from "@/repositories/base.repository";
+import { bookingRepository } from "@/repositories/booking.repository";
+import { journeyInventoryRepository } from "@/repositories/journey-inventory.repository";
 import { routeRepository } from "@/repositories/route.repository";
 import { scheduleRepository } from "@/repositories/schedule.repository";
 import { trainRepository } from "@/repositories/train.repository";
@@ -54,15 +56,54 @@ export const scheduleService = {
     });
   },
 
-  async update(id: string, input: UpdateScheduleInput) {
+  async update(user: CurrentUser, id: string, input: UpdateScheduleInput) {
     const schedule = await scheduleRepository.findById(id);
     if (!schedule) throw new NotFoundError("Schedule");
+
+    // Station-scoped staff may only touch schedules on routes serving their
+    // assigned stations - checked against the persisted current route.
+    const currentRoute = await routeRepository.findById(String(schedule.routeId));
+    if (!currentRoute) {
+      // Fail closed: station scope cannot be verified without the route.
+      throw new NotFoundError("Route");
+    }
+    await assertStationScope(
+      user,
+      currentRoute.stops.map((stop) => String(stop.stationId)),
+    );
 
     if (input.trainId && !(await trainRepository.findById(input.trainId))) {
       throw new ValidationError("Train does not exist");
     }
-    if (input.routeId && !(await routeRepository.findById(input.routeId))) {
-      throw new ValidationError("Route does not exist");
+    if (input.routeId) {
+      const nextRoute = await routeRepository.findById(input.routeId);
+      if (!nextRoute) throw new ValidationError("Route does not exist");
+      if (input.routeId !== String(schedule.routeId)) {
+        // Moving a schedule to another route also requires scope there.
+        await assertStationScope(
+          user,
+          nextRoute.stops.map((stop) => String(stop.stationId)),
+        );
+      }
+    }
+
+    // Identity changes would invalidate existing bookings (stations, fare,
+    // journey date) and inventory (keyed by schedule + journey date).
+    const identityChanged =
+      (input.trainId !== undefined && input.trainId !== String(schedule.trainId)) ||
+      (input.routeId !== undefined && input.routeId !== String(schedule.routeId)) ||
+      (input.departureAt !== undefined &&
+        input.departureAt.getTime() !== schedule.departureAt.getTime());
+    if (identityChanged) {
+      const [bookings, inventory] = await Promise.all([
+        bookingRepository.countByScheduleId(id),
+        journeyInventoryRepository.countByScheduleId(id),
+      ]);
+      if (bookings > 0 || inventory > 0) {
+        throw new ConflictError(
+          "Schedule train, route or departure cannot change while bookings or journey inventory reference it",
+        );
+      }
     }
 
     const departureAt = input.departureAt ?? schedule.departureAt;
@@ -79,10 +120,32 @@ export const scheduleService = {
     });
   },
 
-  async remove(id: string) {
+  async remove(user: CurrentUser, id: string) {
     const schedule = await scheduleRepository.findById(id);
     if (!schedule) throw new NotFoundError("Schedule");
-    // TODO: block deletion when bookings reference it.
+
+    const route = await routeRepository.findById(String(schedule.routeId));
+    if (!route) {
+      // Fail closed: station scope cannot be verified without the route.
+      throw new NotFoundError("Route");
+    }
+    await assertStationScope(
+      user,
+      route.stops.map((stop) => String(stop.stationId)),
+    );
+
+    // Bookings (and their reservations/payments) and inventory are business
+    // records; they are never cascade-deleted.
+    const [bookings, inventory] = await Promise.all([
+      bookingRepository.countByScheduleId(id),
+      journeyInventoryRepository.countByScheduleId(id),
+    ]);
+    if (bookings > 0 || inventory > 0) {
+      throw new ConflictError(
+        "Schedule cannot be deleted while bookings or journey inventory reference it",
+      );
+    }
+
     return scheduleRepository.deleteById(id);
   },
 };

@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
-import { NotFoundError, ValidationError } from "@/lib/api-error";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
 import { routeRepository } from "@/repositories/route.repository";
+import { scheduleRepository } from "@/repositories/schedule.repository";
 import { stationRepository } from "@/repositories/station.repository";
 import type { Route } from "@/models/route.model";
 import type { CreateRouteInput, RouteListQuery, UpdateRouteInput } from "@/validations/route.schema";
@@ -53,6 +54,15 @@ export const routeService = {
     const { stops: stopsInput, ...rest } = input;
     let stops = stopsInput;
     if (stops) {
+      // Stops define station scope and fare distance for existing schedules
+      // and their bookings, so they cannot change while schedules reference
+      // the route.
+      const schedules = await scheduleRepository.countByRouteId(id);
+      if (schedules > 0) {
+        throw new ConflictError(
+          "Route stops cannot change while schedules reference this route",
+        );
+      }
       await assertStationsExist(stops.map((stop) => stop.stationId));
       stops = sortStops(stops);
     }
@@ -76,7 +86,13 @@ export const routeService = {
   async remove(id: string) {
     const route = await routeRepository.findById(id);
     if (!route) throw new NotFoundError("Route");
-    // TODO: block deletion when schedules reference it.
+
+    // Schedules (and through them bookings and inventory) depend on the route.
+    const schedules = await scheduleRepository.countByRouteId(id);
+    if (schedules > 0) {
+      throw new ConflictError("Route cannot be deleted while schedules reference it");
+    }
+
     return routeRepository.deleteById(id);
   },
 };

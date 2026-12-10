@@ -88,16 +88,27 @@ export const bookingRepository = {
     ).lean();
   },
 
-  /** Confirms a PENDING booking exactly once (payment success path). */
-  async confirmIfPending(id: string) {
+  /**
+   * Confirms a PENDING booking exactly once (payment success path).
+   *
+   * The expiry condition is part of the atomic update itself, so an expired
+   * hold can never be confirmed even when a previous service-layer check
+   * passed. Bookings without `expiresAt` keep the existing policy: they are
+   * treated as having no expiry.
+   */
+  async confirmIfPending(id: string, now: Date = new Date()) {
     await connectToDatabase();
     return BookingModel.findOneAndUpdate(
-      { _id: id, status: "PENDING" },
+      {
+        _id: id,
+        status: "PENDING",
+        $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }],
+      },
       {
         $set: {
           status: "CONFIRMED",
           paymentStatus: "PAID",
-          confirmedAt: new Date(),
+          confirmedAt: now,
         },
       },
       { new: true, runValidators: true },
@@ -213,8 +224,37 @@ export const bookingRepository = {
     return SeatReservationModel.find(filter).limit(500).lean();
   },
 
-  /** Marks held seats as confirmed once their booking has been paid. */
-  async confirmSeatReservations(ids: string[]) {
+  /**
+   * Marks held seats as confirmed once their booking has been paid.
+   *
+   * Only HELD rows that are still unexpired at `now` can transition.
+   * RELEASED, EXPIRED and already-CONFIRMED rows are left untouched, so the
+   * operation is safe to retry. Reservations without `expiresAt` follow the
+   * same policy as bookings: no expiry.
+   */
+  async confirmSeatReservations(ids: string[], now: Date = new Date()) {
+    await connectToDatabase();
+    return SeatReservationModel.updateMany(
+      {
+        _id: { $in: ids },
+        status: "HELD",
+        $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }],
+      },
+      { $set: { status: "CONFIRMED", expiresAt: null } },
+    );
+  },
+
+  /**
+   * Cleanup/recovery-only promotion of HELD reservations for a booking that is
+   * already CONFIRMED or COMPLETED (and therefore already paid).
+   *
+   * It intentionally completes the seat state even when the hold has expired:
+   * the seats are sold, so releasing them would wrongly restore inventory. It
+   * must never be called from payment application - a PAID but unapplied
+   * payment must not use this to revive an expired HELD reservation. Callers
+   * are responsible for checking the booking status first.
+   */
+  async confirmSeatReservationsForConfirmedBooking(ids: string[]) {
     await connectToDatabase();
     return SeatReservationModel.updateMany(
       { _id: { $in: ids }, status: "HELD" },
@@ -235,5 +275,40 @@ export const bookingRepository = {
   async deleteSeatReservationsByIds(ids: string[]) {
     await connectToDatabase();
     return SeatReservationModel.deleteMany({ _id: { $in: ids } });
+  },
+
+  /**
+   * Deletes only HELD reservations, atomically. Used when releasing holds so a
+   * reservation confirmed concurrently can never be deleted; the returned
+   * `deletedCount` is therefore safe for restoring inventory exactly once.
+   */
+  async deleteHeldSeatReservationsByIds(ids: string[]) {
+    await connectToDatabase();
+    return SeatReservationModel.deleteMany({ _id: { $in: ids }, status: "HELD" });
+  },
+
+  // --- Reference checks used before master-data deletion -------------------
+
+  async countByScheduleId(scheduleId: string) {
+    await connectToDatabase();
+    return BookingModel.countDocuments({ scheduleId });
+  },
+
+  /** Bookings that board at or travel to a station. */
+  async countByStationId(stationId: string) {
+    await connectToDatabase();
+    return BookingModel.countDocuments({
+      $or: [{ fromStationId: stationId }, { toStationId: stationId }],
+    });
+  },
+
+  async countSeatReservationsBySeatId(seatId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.countDocuments({ seatId });
+  },
+
+  async countPassengersBySeatId(seatId: string) {
+    await connectToDatabase();
+    return PassengerModel.countDocuments({ seatId });
   },
 };

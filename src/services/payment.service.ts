@@ -19,6 +19,47 @@ import type {
 /** Reuse a gateway session created this recently instead of opening a new one. */
 const REUSABLE_PAYMENT_WINDOW_MS = 30 * 60_000;
 
+export type PaymentApplicationStatus = "APPLIED" | "ALREADY_APPLIED" | "NOT_APPLIED";
+
+export interface PaymentApplicationResult {
+  status: PaymentApplicationStatus;
+  paymentId: string;
+  bookingId?: string;
+  reason?: string;
+}
+
+function sanitizeApplyError(reason: string): string {
+  return reason.replace(/[\r\n]+/g, " ").slice(0, 300);
+}
+
+function isDuplicateKeyError(
+  error: unknown,
+): error is { code: number; keyPattern?: Record<string, unknown>; keyValue?: Record<string, unknown> } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === 11000
+  );
+}
+
+/**
+ * Maps a database duplicate-key error to a safe application error.
+ * Never forwards the raw Mongo message, index name or key values.
+ */
+function mapDuplicatePaymentError(error: unknown): never {
+  if (isDuplicateKeyError(error)) {
+    const fields = { ...(error.keyPattern ?? {}), ...(error.keyValue ?? {}) };
+    if ("bookingId" in fields) {
+      throw new ConflictError("This booking already has a completed payment");
+    }
+    if ("valId" in fields) {
+      throw new ConflictError("This SSLCommerz validation id has already been used");
+    }
+  }
+  throw new ConflictError("Payment could not be completed due to a conflicting record");
+}
+
 function callbackUrls(path: string): string {
   const baseUrl = getAppBaseUrl();
   if (!baseUrl) {
@@ -149,7 +190,18 @@ export const paymentService = {
       if (payload.val_id && payment.valId && payload.val_id !== payment.valId) {
         throw new ConflictError("This payment was already completed with a different validation id");
       }
-      return payment;
+
+      // Recovery: an already-PAID payment may still be missing its booking
+      // and seat confirmation. Retry the idempotent application step.
+      const application = await paymentService.applyPayment(String(payment._id));
+      if (application.status === "NOT_APPLIED") {
+        logger.warn("PAID payment could not be applied yet", {
+          paymentId: String(payment._id),
+          reason: application.reason,
+        });
+      }
+
+      return (await paymentRepository.findById(String(payment._id))) ?? payment;
     }
 
     if (!payload.val_id) throw new BadRequestError("Missing SSLCommerz validation id");
@@ -203,16 +255,21 @@ export const paymentService = {
 
     // Claim the payment exactly once. The unique index on valId is the final
     // guard against two concurrent callbacks consuming the same validation.
-    const paidPayment = await paymentRepository.markPaidIfNotPaid(String(payment._id), {
-      $set: {
-        status: "PAID",
-        valId: payload.val_id,
-        bankTransactionId: payload.bank_tran_id ?? validation.bank_tran_id,
-        cardType: payload.card_type ?? validation.card_type,
-        gatewayResponse: validation,
-        paidAt: now,
-      },
-    });
+    const paidPayment = await paymentRepository
+      .markPaidIfNotPaid(String(payment._id), {
+        $set: {
+          status: "PAID",
+          valId: payload.val_id,
+          bankTransactionId: payload.bank_tran_id ?? validation.bank_tran_id,
+          cardType: payload.card_type ?? validation.card_type,
+          gatewayResponse: validation,
+          paidAt: now,
+        },
+      })
+      .catch((error: unknown) => {
+        if (isDuplicateKeyError(error)) mapDuplicatePaymentError(error);
+        throw error;
+      });
 
     if (!paidPayment) {
       const current = await paymentRepository.findById(String(payment._id));
@@ -220,35 +277,175 @@ export const paymentService = {
       throw new ConflictError("Payment could not be completed in its current state");
     }
 
-    // Confirm the booking at most once. Without transactions a rare partial
-    // failure can leave the payment PAID while the booking is not confirmed;
-    // that case is logged for manual reconciliation instead of hidden.
-    const confirmedBooking = await bookingRepository.confirmIfPending(String(payment.bookingId));
-    if (!confirmedBooking) {
-      logger.error(
-        "Payment recorded as PAID but booking was not confirmed - manual reconciliation required",
-        undefined,
-        { paymentId: String(payment._id), bookingId: String(payment.bookingId) },
-      );
-      throw new ConflictError(
-        "Payment was recorded, but the booking is no longer awaiting payment. Contact support.",
-      );
+    // Apply the payment to the booking and seats. Failures leave the payment
+    // PAID but unapplied so later callbacks or the IPN can retry it.
+    const application = await paymentService.applyPayment(String(payment._id));
+    if (application.status === "NOT_APPLIED") {
+      logger.warn("Payment recorded as PAID but not applied yet", {
+        paymentId: String(payment._id),
+        bookingId: application.bookingId,
+        reason: application.reason,
+      });
     }
 
-    const confirmedSeats = await bookingRepository.confirmSeatReservations(reservationIds);
-    if (confirmedSeats.modifiedCount !== reservationIds.length) {
-      logger.error(
-        "Booking confirmed but not all seat holds were promoted to CONFIRMED",
-        undefined,
-        {
-          bookingId: String(payment.bookingId),
-          expected: reservationIds.length,
-          modified: confirmedSeats.modifiedCount,
-        },
-      );
+    return (await paymentRepository.findById(String(payment._id))) ?? paidPayment;
+  },
+
+  /**
+   * Idempotently applies a PAID payment to its booking:
+   * - confirms the booking exactly once (atomic, PENDING -> CONFIRMED)
+   * - promotes the booking's seat holds to CONFIRMED and verifies them
+   * - records `appliedAt` only after both steps are verified
+   *
+   * Safe to retry: it never decrements inventory, never creates reservations
+   * and never changes the payment status.
+   */
+  async applyPayment(paymentId: string): Promise<PaymentApplicationResult> {
+    const payment = await paymentRepository.findById(paymentId);
+    if (!payment) throw new NotFoundError("Payment");
+
+    if (payment.status !== "PAID") {
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        reason: `Payment status is ${payment.status}`,
+      };
     }
 
-    return paidPayment;
+    if (payment.appliedAt) {
+      return {
+        status: "ALREADY_APPLIED",
+        paymentId,
+        bookingId: String(payment.bookingId),
+      };
+    }
+
+    await paymentRepository.incrementApplyAttempts(paymentId);
+
+    const booking = await bookingRepository.findById(String(payment.bookingId));
+    if (!booking) {
+      const reason = "Booking not found";
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return { status: "NOT_APPLIED", paymentId, reason };
+    }
+
+    if (
+      booking.status === BOOKING_STATUSES.EXPIRED ||
+      booking.status === BOOKING_STATUSES.CANCELLED
+    ) {
+      const reason = `Booking is ${booking.status}`;
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(booking._id),
+        reason,
+      };
+    }
+
+    let confirmedBooking = booking;
+
+    if (booking.status === BOOKING_STATUSES.PENDING) {
+      // Fresh timestamp immediately before this expiry-sensitive update -
+      // never reuse an earlier one. The same value is stored as `confirmedAt`.
+      const confirmNow = new Date();
+      const confirmed = await bookingRepository.confirmIfPending(
+        String(booking._id),
+        confirmNow,
+      );
+      if (confirmed) {
+        confirmedBooking = confirmed;
+      } else {
+        // Another request may have confirmed it, or the hold expired between
+        // our read and the atomic update.
+        const reloaded = await bookingRepository.findById(String(booking._id));
+        if (!reloaded || reloaded.status !== BOOKING_STATUSES.CONFIRMED) {
+          const reason = sanitizeApplyError(
+            reloaded && isExpired(reloaded.expiresAt, confirmNow)
+              ? "Booking hold expired before confirmation"
+              : `Booking could not be confirmed (status: ${reloaded?.status ?? "missing"})`,
+          );
+          await paymentRepository.recordApplyError(paymentId, reason);
+          return {
+            status: "NOT_APPLIED",
+            paymentId,
+            bookingId: String(booking._id),
+            reason,
+          };
+        }
+        confirmedBooking = reloaded;
+      }
+    } else if (
+      booking.status !== BOOKING_STATUSES.CONFIRMED &&
+      booking.status !== BOOKING_STATUSES.COMPLETED
+    ) {
+      const reason = `Booking is ${booking.status}`;
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(booking._id),
+        reason,
+      };
+    }
+
+    const reservationIds = confirmedBooking.seatReservationIds.map(String);
+    if (reservationIds.length === 0) {
+      const reason = "Booking has no seat reservations";
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(confirmedBooking._id),
+        reason,
+      };
+    }
+
+    // A separate fresh timestamp: time has passed since the booking update,
+    // and a hold that expired in between must not be confirmed.
+    const seatNow = new Date();
+    await bookingRepository.confirmSeatReservations(reservationIds, seatNow);
+
+    // Verify against the persisted state instead of trusting update counts.
+    const reservations = await bookingRepository.findSeatReservationsByIds(reservationIds);
+    const seatsConfirmed =
+      reservations.length === reservationIds.length &&
+      reservations.every((reservation) => reservation.status === "CONFIRMED");
+
+    if (!seatsConfirmed) {
+      const reason = "Seat reservations were not all confirmed";
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(confirmedBooking._id),
+        reason,
+      };
+    }
+
+    const applied = await paymentRepository.markAppliedIfPaid(paymentId, new Date());
+    if (!applied) {
+      const current = await paymentRepository.findById(paymentId);
+      if (current?.appliedAt) {
+        return {
+          status: "ALREADY_APPLIED",
+          paymentId,
+          bookingId: String(current.bookingId),
+        };
+      }
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(confirmedBooking._id),
+        reason: "Payment application was claimed by another request",
+      };
+    }
+
+    return {
+      status: "APPLIED",
+      paymentId,
+      bookingId: String(confirmedBooking._id),
+    };
   },
 
   /** IPN is the authoritative server-to-server notification. */

@@ -60,6 +60,38 @@ export const paymentRepository = {
     ).lean();
   },
 
+  async incrementApplyAttempts(id: string) {
+    await connectToDatabase();
+    return PaymentModel.findByIdAndUpdate(
+      id,
+      { $inc: { applyAttempts: 1 } },
+      { new: true },
+    ).lean();
+  },
+
+  /**
+   * Marks a PAID payment as APPLIED exactly once. The status condition
+   * guarantees a payment can never be downgraded by this update.
+   */
+  async markAppliedIfPaid(id: string, appliedAt: Date) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate(
+      { _id: id, status: "PAID", appliedAt: null },
+      { $set: { appliedAt, lastApplyError: null } },
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /** Records a sanitized application error without changing the status. */
+  async recordApplyError(id: string, message: string) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate(
+      { _id: id, status: "PAID", appliedAt: null },
+      { $set: { lastApplyError: message.slice(0, 300) } },
+      { new: true },
+    ).lean();
+  },
+
   /** Reuses a recently created gateway session instead of opening a new one. */
   async findReusableInitiated(bookingId: string, since: Date) {
     await connectToDatabase();

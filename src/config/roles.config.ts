@@ -19,6 +19,26 @@ export const DEFAULT_ROLE: Role = ROLES.PASSENGER;
 /** Roles that may bypass station-level scoping. */
 export const GLOBAL_ROLES: readonly Role[] = [ROLES.ADMIN, ROLES.SUPER_ADMIN];
 
+/** Roles whose access is limited to their assigned stations. */
+export const STATION_SCOPED_ROLES: readonly Role[] = [
+  ROLES.STATION_MANAGER,
+  ROLES.TICKET_CHECKER,
+];
+
+/**
+ * Roles that may be assigned through the administrative API.
+ * SUPER_ADMIN is intentionally excluded: it is provisioned only by the
+ * one-time bootstrap CLI.
+ */
+export const ASSIGNABLE_ROLES = [
+  ROLES.PASSENGER,
+  ROLES.ADMIN,
+  ROLES.STATION_MANAGER,
+  ROLES.TICKET_CHECKER,
+] as const;
+
+export type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
+
 export const ROLE_LABELS: Record<Role, string> = {
   PASSENGER: "Passenger",
   ADMIN: "Admin",

@@ -46,6 +46,11 @@ export const userRepository = {
     ).lean();
   },
 
+  async countByStationId(stationId: string) {
+    await connectToDatabase();
+    return UserProfileModel.countDocuments({ stationIds: stationId });
+  },
+
   async list(params: { page: number; limit: number; search?: string }) {
     await connectToDatabase();
     const regex = searchFilter(params.search);

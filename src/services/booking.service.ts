@@ -52,7 +52,9 @@ async function releaseReservations(reservations: ReservationLike[]): Promise<num
 
   let released = 0;
   for (const [inventoryId, ids] of byInventory) {
-    const result = await bookingRepository.deleteSeatReservationsByIds(ids);
+    // Atomic HELD-only delete: a reservation confirmed concurrently is kept,
+    // and inventory is restored only for rows actually deleted.
+    const result = await bookingRepository.deleteHeldSeatReservationsByIds(ids);
     if (result.deletedCount > 0) {
       await bookingRepository.releaseInventorySeats(inventoryId, result.deletedCount);
       released += result.deletedCount;
@@ -86,7 +88,11 @@ async function sweepExpiredHolds(inventoryId?: string): Promise<number> {
   }
 
   if (confirmedReservationIds.length > 0) {
-    await bookingRepository.confirmSeatReservations(confirmedReservationIds);
+    // The booking is already confirmed, so its seats are sold even if the
+    // hold expiry passed. Expiry-aware confirmation is for the payment path.
+    await bookingRepository.confirmSeatReservationsForConfirmedBooking(
+      confirmedReservationIds,
+    );
   }
 
   return releaseReservations(releasable);

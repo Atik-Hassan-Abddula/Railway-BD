@@ -27,6 +27,11 @@ export const coachRepository = {
     return CoachModel.findById(id).lean();
   },
 
+  async countByTrainId(trainId: string) {
+    await connectToDatabase();
+    return CoachModel.countDocuments({ trainId });
+  },
+
   async findByTrainAndCode(trainId: string, code: string) {
     await connectToDatabase();
     return CoachModel.findOne({ trainId, code: code.toUpperCase() }).lean();

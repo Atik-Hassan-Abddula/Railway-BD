@@ -17,6 +17,11 @@ const paymentSchema = new Schema(
     cardType: { type: String, trim: true },
     gatewayResponse: { type: Schema.Types.Mixed },
     paidAt: { type: Date },
+    /** Set only after booking + seat reservations were verified as confirmed. */
+    appliedAt: { type: Date },
+    applyAttempts: { type: Number, min: 0, default: 0 },
+    /** Sanitized description of the last failed application attempt. */
+    lastApplyError: { type: String, trim: true, maxlength: 300 },
     refundedAmount: { type: Number, min: 0, default: 0 },
   },
   { timestamps: true, collection: "payments" },
@@ -25,6 +30,18 @@ const paymentSchema = new Schema(
 paymentSchema.index({ bookingId: 1, createdAt: -1 });
 paymentSchema.index({ userId: 1, createdAt: -1 });
 paymentSchema.index({ status: 1 });
+// Supports finding PAID payments that still need to be applied to a booking.
+paymentSchema.index({ status: 1, appliedAt: 1 });
+// At most one PAID payment per booking, enforced by MongoDB even under
+// concurrent callbacks. Non-PAID attempts are not constrained.
+paymentSchema.index(
+  { bookingId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: "PAID" },
+    name: "payment_booking_paid_unique",
+  },
+);
 
 export type Payment = InferSchemaType<typeof paymentSchema>;
 

@@ -4,7 +4,8 @@ import { apiCreated, apiSuccess, withApiHandler } from "@/lib/api-response";
 import { parseJsonBody, parseQuery } from "@/lib/request";
 import { getStationScopeIds, requireAuthenticatedUser, requireGlobalPermission } from "@/lib/session";
 import { coachService } from "@/services/coach.service";
-import { coachListQuerySchema, createCoachSchema } from "@/validations/coach.schema";
+import { coachListQuerySchema, createCoachSchema, updateCoachSchema } from "@/validations/coach.schema";
+import { objectIdSchema } from "@/validations/common.schema";
 
 export const GET = withApiHandler(async (request: NextRequest) => {
   const user = await requireAuthenticatedUser();
@@ -19,4 +20,17 @@ export const POST = withApiHandler(async (request: NextRequest) => {
   await requireGlobalPermission(PERMISSIONS.COACH_MANAGE);
   const input = await parseJsonBody(request, createCoachSchema);
   return apiCreated(await coachService.create(input));
+});
+
+export const PATCH = withApiHandler(async (request: NextRequest) => {
+  await requireGlobalPermission(PERMISSIONS.COACH_MANAGE);
+  const id = objectIdSchema.parse(request.nextUrl.searchParams.get("id"));
+  const input = await parseJsonBody(request, updateCoachSchema);
+  return apiSuccess(await coachService.update(id, input));
+});
+
+export const DELETE = withApiHandler(async (request: NextRequest) => {
+  await requireGlobalPermission(PERMISSIONS.COACH_MANAGE);
+  const id = objectIdSchema.parse(request.nextUrl.searchParams.get("id"));
+  return apiSuccess(await coachService.remove(id));
 });

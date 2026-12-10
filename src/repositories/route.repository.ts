@@ -45,6 +45,11 @@ export const routeRepository = {
     return routes.map((route) => String(route._id));
   },
 
+  async countByStationId(stationId: string) {
+    await connectToDatabase();
+    return RouteModel.countDocuments({ "stops.stationId": stationId });
+  },
+
   async create(data: Partial<Route>) {
     await connectToDatabase();
     return RouteModel.create(data);

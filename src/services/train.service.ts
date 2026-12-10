@@ -1,4 +1,6 @@
 import { ConflictError, NotFoundError } from "@/lib/api-error";
+import { coachRepository } from "@/repositories/coach.repository";
+import { scheduleRepository } from "@/repositories/schedule.repository";
 import { trainRepository } from "@/repositories/train.repository";
 import type { CreateTrainInput, TrainListQuery, UpdateTrainInput } from "@/validations/train.schema";
 
@@ -36,7 +38,19 @@ export const trainService = {
   async remove(id: string) {
     const train = await trainRepository.findById(id);
     if (!train) throw new NotFoundError("Train");
-    // TODO: block deletion when schedules, coaches or bookings reference it.
+
+    // Coaches own seats/reservations and schedules own bookings/inventory, so
+    // either reference makes deletion unsafe. There is no cascade delete.
+    const [coaches, schedules] = await Promise.all([
+      coachRepository.countByTrainId(id),
+      scheduleRepository.countByTrainId(id),
+    ]);
+    if (coaches > 0 || schedules > 0) {
+      throw new ConflictError(
+        "Train cannot be deleted while coaches or schedules reference it",
+      );
+    }
+
     return trainRepository.deleteById(id);
   },
 };

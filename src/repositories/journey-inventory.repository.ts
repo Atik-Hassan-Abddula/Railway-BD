@@ -45,6 +45,11 @@ export const journeyInventoryRepository = {
     return JourneyInventoryModel.findOne({ scheduleId, journeyDate }).lean();
   },
 
+  async countByScheduleId(scheduleId: string) {
+    await connectToDatabase();
+    return JourneyInventoryModel.countDocuments({ scheduleId });
+  },
+
   async create(data: Partial<JourneyInventory>) {
     await connectToDatabase();
     return JourneyInventoryModel.create(data);

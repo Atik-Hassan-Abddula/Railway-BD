@@ -4,7 +4,7 @@ import { type Role } from "@/config/roles.config";
 /** Pure permission checks. No database or session access here. */
 export function hasPermission(role: Role | null | undefined, permission: Permission): boolean {
   if (!role) return false;
-  return ROLE_PERMISSIONS[role].includes(permission);
+  return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
 export function hasAnyPermission(
