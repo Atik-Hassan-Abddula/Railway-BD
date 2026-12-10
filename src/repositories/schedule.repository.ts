@@ -1,7 +1,7 @@
 import type { QueryFilter } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ScheduleModel, type Schedule } from "@/models/schedule.model";
-import { buildPaginatedResult, getSkip } from "@/repositories/base.repository";
+import { buildPaginatedResult, emptyPaginatedResult, getSkip } from "@/repositories/base.repository";
 import { addDays, parseDateKey } from "@/utils/date-time";
 
 interface ScheduleListParams {
@@ -13,6 +13,9 @@ interface ScheduleListParams {
   status?: string;
   date?: string;
 }
+
+/** Lean rows carry `_id` at runtime even though the inferred schema omits it. */
+type PublicScheduleRow = Schedule & { _id: unknown };
 
 export const scheduleRepository = {
   async list(params: ScheduleListParams) {
@@ -42,6 +45,54 @@ export const scheduleRepository = {
   async findById(id: string) {
     await connectToDatabase();
     return ScheduleModel.findById(id).lean();
+  },
+
+  /**
+   * Public, read-only departure search for a Dhaka journey day.
+   * Cancelled/inactive schedules are excluded, as are departures before
+   * `now`. `dayStart`/`dayEnd` are the Asia/Dhaka day boundaries.
+   */
+  async listPublic(params: {
+    page: number;
+    limit: number;
+    routeIds: string[];
+    trainIds: string[];
+    dayStart: Date;
+    dayEnd: Date;
+    now?: Date;
+  }) {
+    await connectToDatabase();
+    if (params.routeIds.length === 0 || params.trainIds.length === 0) {
+      return emptyPaginatedResult<PublicScheduleRow>(params.page, params.limit);
+    }
+
+    const now = params.now ?? new Date();
+    const notBefore = params.dayStart.getTime() > now.getTime() ? params.dayStart : now;
+    const filter: QueryFilter<Schedule> = {
+      routeId: { $in: params.routeIds },
+      trainId: { $in: params.trainIds },
+      status: { $ne: "CANCELLED" },
+      isActive: { $ne: false },
+      departureAt: { $gte: notBefore, $lt: params.dayEnd },
+    };
+
+    const [items, total] = await Promise.all([
+      ScheduleModel.find(filter)
+        .sort({ departureAt: 1 })
+        .skip(getSkip(params.page, params.limit))
+        .limit(params.limit)
+        .lean(),
+      ScheduleModel.countDocuments(filter),
+    ]);
+
+    // Lean documents carry `_id` at runtime even though the inferred schema
+    // type omits it, so the public row type states it explicitly.
+    return buildPaginatedResult<PublicScheduleRow>(
+      items as PublicScheduleRow[],
+      total,
+      params.page,
+      params.limit,
+    );
   },
 
   /**

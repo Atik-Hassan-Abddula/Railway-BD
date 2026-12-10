@@ -35,6 +35,15 @@ export const routeRepository = {
     return RouteModel.findById(id).lean();
   },
 
+  /** Active routes containing both stations (order is checked by the service). */
+  async findByStationPair(fromStationId: string, toStationId: string) {
+    await connectToDatabase();
+    return RouteModel.find({
+      isActive: { $ne: false },
+      "stops.stationId": { $all: [fromStationId, toStationId] },
+    }).lean();
+  },
+
   /** Route IDs that include at least one of the given stations. */
   async findIdsByStationIds(stationIds: string[]) {
     await connectToDatabase();

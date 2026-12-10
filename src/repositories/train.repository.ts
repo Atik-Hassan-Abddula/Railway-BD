@@ -42,6 +42,22 @@ export const trainRepository = {
     return TrainModel.findOne({ code: code.toUpperCase() }).lean();
   },
 
+  /** IDs of trains eligible for public service (inactive trains excluded). */
+  async findActiveIds() {
+    await connectToDatabase();
+    const ids = await TrainModel.distinct("_id", {
+      isActive: { $ne: false },
+      status: { $ne: "INACTIVE" },
+    });
+    return ids.map(String);
+  },
+
+  async findByIds(ids: string[]) {
+    await connectToDatabase();
+    if (ids.length === 0) return [];
+    return TrainModel.find({ _id: { $in: ids } }).lean();
+  },
+
   async create(data: Partial<Train>) {
     await connectToDatabase();
     return TrainModel.create(data);

@@ -49,6 +49,29 @@ export const stationRepository = {
     return StationModel.find({ _id: { $in: ids } }).lean();
   },
 
+  /**
+   * Public catalogue projection: active stations only, and only display
+   * fields (no address, phone or administrative data).
+   */
+  async listPublic(params: { page: number; limit: number; search?: string }) {
+    await connectToDatabase();
+    const filter: QueryFilter<Station> = { isActive: { $ne: false } };
+    const regex = searchFilter(params.search);
+    if (regex) filter.$or = [{ name: regex }, { code: regex }, { district: regex }];
+
+    const [items, total] = await Promise.all([
+      StationModel.find(filter)
+        .select("code name district division")
+        .sort({ name: 1 })
+        .skip(getSkip(params.page, params.limit))
+        .limit(params.limit)
+        .lean(),
+      StationModel.countDocuments(filter),
+    ]);
+
+    return buildPaginatedResult(items, total, params.page, params.limit);
+  },
+
   async create(data: Partial<Station>) {
     await connectToDatabase();
     return StationModel.create(data);

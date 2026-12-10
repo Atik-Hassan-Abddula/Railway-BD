@@ -45,6 +45,16 @@ export const journeyInventoryRepository = {
     return JourneyInventoryModel.findOne({ scheduleId, journeyDate }).lean();
   },
 
+  /** Batch lookup used by public search to avoid one query per schedule. */
+  async findByScheduleIdsAndDate(scheduleIds: string[], journeyDate: Date) {
+    await connectToDatabase();
+    if (scheduleIds.length === 0) return [];
+    return JourneyInventoryModel.find({
+      scheduleId: { $in: scheduleIds },
+      journeyDate,
+    }).lean();
+  },
+
   async countByScheduleId(scheduleId: string) {
     await connectToDatabase();
     return JourneyInventoryModel.countDocuments({ scheduleId });
