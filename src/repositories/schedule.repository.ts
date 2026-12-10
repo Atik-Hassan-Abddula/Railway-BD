@@ -44,6 +44,34 @@ export const scheduleRepository = {
     return ScheduleModel.findById(id).lean();
   },
 
+  /**
+   * Schedules of the same train whose [departureAt, arrivalAt) window
+   * overlaps the given one. Cancelled or explicitly inactive schedules do not
+   * block a slot; the edited schedule itself is excluded on updates.
+   *
+   * NOTE: this deployment uses standalone MongoDB (no transactions), and
+   * MongoDB has no range-exclusion constraint. The service check is therefore
+   * best-effort: two concurrent writes can both pass it. The residual race is
+   * documented rather than hidden.
+   */
+  async findOverlapping(
+    trainId: string,
+    departureAt: Date,
+    arrivalAt: Date,
+    excludeId?: string,
+  ) {
+    await connectToDatabase();
+    const filter: QueryFilter<Schedule> = {
+      trainId,
+      status: { $ne: "CANCELLED" },
+      isActive: { $ne: false },
+      departureAt: { $lt: arrivalAt },
+      arrivalAt: { $gt: departureAt },
+    };
+    if (excludeId) filter._id = { $ne: excludeId };
+    return ScheduleModel.findOne(filter).lean();
+  },
+
   async countByTrainId(trainId: string) {
     await connectToDatabase();
     return ScheduleModel.countDocuments({ trainId });

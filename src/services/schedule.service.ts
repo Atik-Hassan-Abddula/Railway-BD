@@ -7,11 +7,71 @@ import { journeyInventoryRepository } from "@/repositories/journey-inventory.rep
 import { routeRepository } from "@/repositories/route.repository";
 import { scheduleRepository } from "@/repositories/schedule.repository";
 import { trainRepository } from "@/repositories/train.repository";
+import { isExpired } from "@/utils/date-time";
+import { routeDurationMinutes } from "@/utils/route-time";
 import type {
   CreateScheduleInput,
   ScheduleListQuery,
   UpdateScheduleInput,
 } from "@/validations/schedule.schema";
+
+type RouteDocument = NonNullable<Awaited<ReturnType<typeof routeRepository.findById>>>;
+
+function isTrainActive(train: { isActive?: boolean | null; status?: string | null }): boolean {
+  return train.isActive !== false && train.status !== "INACTIVE";
+}
+
+function isRouteActive(route: { isActive?: boolean | null }): boolean {
+  return route.isActive !== false;
+}
+
+/**
+ * A schedule cannot be shorter than the route it operates. Route offsets are
+ * minutes after route departure; routes without offsets are skipped because
+ * there is no reliable duration to compare against.
+ */
+function assertRouteDuration(
+  departureAt: Date,
+  arrivalAt: Date,
+  stops: readonly {
+    arrivalOffsetMinutes?: number | null;
+    departureOffsetMinutes?: number | null;
+  }[],
+): void {
+  const routeMinutes = routeDurationMinutes(stops);
+  if (routeMinutes === null) return;
+
+  const scheduleMinutes = Math.floor(
+    (arrivalAt.getTime() - departureAt.getTime()) / 60_000,
+  );
+  if (scheduleMinutes < routeMinutes) {
+    throw new ValidationError(
+      `Schedule duration (${scheduleMinutes} min) is shorter than the route duration (${routeMinutes} min)`,
+    );
+  }
+}
+
+/**
+ * Best-effort overlap guard. This deployment uses standalone MongoDB, which
+ * has no transactions or range-exclusion constraints, so two concurrent
+ * writes can still pass this check (see scheduleRepository.findOverlapping).
+ */
+async function assertNoTrainOverlap(
+  trainId: string,
+  departureAt: Date,
+  arrivalAt: Date,
+  excludeId?: string,
+): Promise<void> {
+  const overlapping = await scheduleRepository.findOverlapping(
+    trainId,
+    departureAt,
+    arrivalAt,
+    excludeId,
+  );
+  if (overlapping) {
+    throw new ConflictError("An overlapping schedule already exists for this train");
+  }
+}
 
 export const scheduleService = {
   async list(query: ScheduleListQuery, scopeIds: string[] | null = null) {
@@ -49,6 +109,15 @@ export const scheduleService = {
       route.stops.map((stop) => String(stop.stationId)),
     );
 
+    if (!isTrainActive(train)) throw new ValidationError("Train is inactive");
+    if (!isRouteActive(route)) throw new ValidationError("Route is inactive");
+    if (isExpired(input.departureAt)) {
+      throw new ValidationError("Departure must be in the future");
+    }
+
+    assertRouteDuration(input.departureAt, input.arrivalAt, route.stops);
+    await assertNoTrainOverlap(input.trainId, input.departureAt, input.arrivalAt);
+
     return scheduleRepository.create({
       ...input,
       trainId: new Types.ObjectId(input.trainId),
@@ -59,6 +128,19 @@ export const scheduleService = {
   async update(user: CurrentUser, id: string, input: UpdateScheduleInput) {
     const schedule = await scheduleRepository.findById(id);
     if (!schedule) throw new NotFoundError("Schedule");
+
+    const departureAt = input.departureAt ?? schedule.departureAt;
+    const arrivalAt = input.arrivalAt ?? schedule.arrivalAt;
+    const trainIdChanged =
+      input.trainId !== undefined && input.trainId !== String(schedule.trainId);
+    const routeIdChanged =
+      input.routeId !== undefined && input.routeId !== String(schedule.routeId);
+    const departureChanged =
+      input.departureAt !== undefined &&
+      input.departureAt.getTime() !== schedule.departureAt.getTime();
+    const arrivalChanged =
+      input.arrivalAt !== undefined &&
+      input.arrivalAt.getTime() !== schedule.arrivalAt.getTime();
 
     // Station-scoped staff may only touch schedules on routes serving their
     // assigned stations - checked against the persisted current route.
@@ -72,28 +154,31 @@ export const scheduleService = {
       currentRoute.stops.map((stop) => String(stop.stationId)),
     );
 
-    if (input.trainId && !(await trainRepository.findById(input.trainId))) {
-      throw new ValidationError("Train does not exist");
+    if (input.trainId) {
+      const nextTrain = await trainRepository.findById(input.trainId);
+      if (!nextTrain) throw new ValidationError("Train does not exist");
+      if (trainIdChanged && !isTrainActive(nextTrain)) {
+        throw new ValidationError("Train is inactive");
+      }
     }
+
+    let targetRoute: RouteDocument | null = null;
     if (input.routeId) {
-      const nextRoute = await routeRepository.findById(input.routeId);
-      if (!nextRoute) throw new ValidationError("Route does not exist");
-      if (input.routeId !== String(schedule.routeId)) {
+      targetRoute = await routeRepository.findById(input.routeId);
+      if (!targetRoute) throw new ValidationError("Route does not exist");
+      if (routeIdChanged) {
         // Moving a schedule to another route also requires scope there.
         await assertStationScope(
           user,
-          nextRoute.stops.map((stop) => String(stop.stationId)),
+          targetRoute.stops.map((stop) => String(stop.stationId)),
         );
+        if (!isRouteActive(targetRoute)) throw new ValidationError("Route is inactive");
       }
     }
 
     // Identity changes would invalidate existing bookings (stations, fare,
     // journey date) and inventory (keyed by schedule + journey date).
-    const identityChanged =
-      (input.trainId !== undefined && input.trainId !== String(schedule.trainId)) ||
-      (input.routeId !== undefined && input.routeId !== String(schedule.routeId)) ||
-      (input.departureAt !== undefined &&
-        input.departureAt.getTime() !== schedule.departureAt.getTime());
+    const identityChanged = trainIdChanged || routeIdChanged || departureChanged;
     if (identityChanged) {
       const [bookings, inventory] = await Promise.all([
         bookingRepository.countByScheduleId(id),
@@ -106,10 +191,37 @@ export const scheduleService = {
       }
     }
 
-    const departureAt = input.departureAt ?? schedule.departureAt;
-    const arrivalAt = input.arrivalAt ?? schedule.arrivalAt;
     if (arrivalAt.getTime() <= departureAt.getTime()) {
       throw new ValidationError("arrivalAt must be after departureAt");
+    }
+
+    // Historical schedules stay editable for unrelated changes (fare,
+    // status); only a departure actually being moved into the past is
+    // rejected. Absolute Date comparison is timezone-independent.
+    if (departureChanged && isExpired(departureAt)) {
+      throw new ValidationError("Departure must be in the future");
+    }
+
+    if (departureChanged || arrivalChanged || routeIdChanged) {
+      const effectiveRoute = routeIdChanged && targetRoute ? targetRoute : currentRoute;
+      assertRouteDuration(departureAt, arrivalAt, effectiveRoute.stops);
+    }
+
+    // Re-checking after reactivation prevents a cancelled/inactive schedule
+    // from being switched back on inside another active schedule's window.
+    const reactivated =
+      (schedule.status === "CANCELLED" &&
+        input.status !== undefined &&
+        input.status !== "CANCELLED") ||
+      (schedule.isActive === false && input.isActive === true);
+
+    if (trainIdChanged || departureChanged || arrivalChanged || reactivated) {
+      await assertNoTrainOverlap(
+        input.trainId ?? String(schedule.trainId),
+        departureAt,
+        arrivalAt,
+        id,
+      );
     }
 
     const { trainId, routeId, ...rest } = input;

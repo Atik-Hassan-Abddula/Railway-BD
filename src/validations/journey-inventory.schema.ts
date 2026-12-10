@@ -25,6 +25,18 @@ export const journeyInventoryListQuerySchema = paginationSchema.extend({
   status: z.enum(INVENTORY_STATUSES).optional(),
 });
 
+export const generateJourneyInventorySchema = z.object({
+  scheduleId: objectIdSchema,
+  journeyDate: dateKeySchema,
+});
+
+export const inventoryAvailabilityQuerySchema = z.object({
+  scheduleId: objectIdSchema,
+  journeyDate: dateKeySchema,
+});
+
 export type CreateJourneyInventoryInput = z.infer<typeof createJourneyInventorySchema>;
 export type UpdateJourneyInventoryInput = z.infer<typeof updateJourneyInventorySchema>;
 export type JourneyInventoryListQuery = z.infer<typeof journeyInventoryListQuerySchema>;
+export type GenerateJourneyInventoryInput = z.infer<typeof generateJourneyInventorySchema>;
+export type InventoryAvailabilityQuery = z.infer<typeof inventoryAvailabilityQuerySchema>;

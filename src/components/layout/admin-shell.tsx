@@ -9,8 +9,10 @@ import { cn } from "@/lib/cn";
 import type { AdminNavIcon, AdminNavItem } from "@/lib/admin-nav";
 import { Badge } from "@/components/ui/badge";
 import {
+  CalendarIcon,
   CloseIcon,
   DashboardIcon,
+  InventoryIcon,
   LogoutIcon,
   MenuIcon,
   RouteIcon,
@@ -34,6 +36,8 @@ function NavIcon({ icon }: { icon: AdminNavIcon }) {
   const className = "h-5 w-5 shrink-0";
   if (icon === "station") return <StationIcon className={className} />;
   if (icon === "route") return <RouteIcon className={className} />;
+  if (icon === "schedule") return <CalendarIcon className={className} />;
+  if (icon === "inventory") return <InventoryIcon className={className} />;
   return icon === "train" ? (
     <TrainIcon className={className} />
   ) : (
