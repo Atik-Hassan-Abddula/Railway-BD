@@ -1,87 +1,122 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { PublicShell } from "@/components/layout/public-shell";
 import { TrainSearch } from "@/components/home/train-search";
 import { Badge } from "@/components/ui/badge";
 import {
-  DashboardIcon,
   LockIcon,
   RouteIcon,
   StationIcon,
   TicketIcon,
-  TrainIcon,
 } from "@/components/ui/icons";
 
 export const metadata: Metadata = {
   title: { absolute: "RailWay BD - Railway booking and travel planning" },
   description:
-    "Discover a smarter and easier way to plan your railway journey with RailWay BD.",
+    "Search real train departures across Bangladesh, compare fares and seat availability, and plan your railway journey with RailWay BD.",
 };
-
-const FEATURES = [
-  {
-    title: "Easy Booking",
-    description:
-      "Seat reservations are processed by the booking API with server-side validation.",
-    icon: TicketIcon,
-  },
-  {
-    title: "Secure Payments",
-    description:
-      "Payments run through the integrated SSLCommerz gateway with server-side verification.",
-    icon: LockIcon,
-  },
-  {
-    title: "Booking Management",
-    description:
-      "Bookings, cancellations and refunds are handled by the platform's booking services.",
-    icon: DashboardIcon,
-  },
-  {
-    title: "Convenient Travel Planning",
-    description:
-      "Station, route and schedule data keep journey planning grounded in the real network.",
-    icon: RouteIcon,
-  },
-];
-
-const STEPS = [
-  {
-    title: "Search Your Journey",
-    description: "Pick your origin, destination and travel date.",
-  },
-  {
-    title: "Choose Your Train",
-    description: "Matching schedules and seats will be listed here once the search flow ships.",
-  },
-  {
-    title: "Complete Your Booking",
-    description: "Confirm passengers and pay securely from the booking screen.",
-  },
-];
 
 const PRIMARY_CTA =
   "inline-flex h-11 items-center justify-center rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400";
 const SECONDARY_CTA =
   "inline-flex h-11 items-center justify-center rounded-lg bg-slate-800 px-5 text-sm font-semibold text-slate-100 ring-1 ring-inset ring-white/10 transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400";
 
+const BENEFITS = [
+  {
+    title: "Real station data",
+    description:
+      "From and To options come from the live public station catalogue, not a hardcoded list.",
+    icon: StationIcon,
+  },
+  {
+    title: "Secure payments",
+    description:
+      "Payment handling runs through SSLCommerz with server-side transaction validation.",
+    icon: LockIcon,
+  },
+  {
+    title: "Booking management",
+    description:
+      "Bookings, seat holds and cancellations are handled by the booking API with expiry-aware holds.",
+    icon: TicketIcon,
+  },
+  {
+    title: "Dhaka-accurate timing",
+    description:
+      "Journey dates, departures and stop times follow Asia/Dhaka railway time.",
+    icon: RouteIcon,
+  },
+];
+
+const EXPERIENCES = [
+  {
+    src: "/images/home/bangladesh-railway-3.jpg",
+    alt: "Bangladesh Railway passenger train at a station",
+    title: "On the platform",
+    description: "Passenger services connecting communities across the network.",
+  },
+  {
+    src: "/images/home/scene-from-bangladesh-railway-train-7.jpg",
+    alt: "View from a Bangladesh Railway train",
+    title: "On the move",
+    description: "The view from the window is part of the journey.",
+  },
+  {
+    src: "/images/home/bangladesh-railway-train-at-parbotipur-station.jpg",
+    alt: "A Bangladesh Railway train at Parbotipur station",
+    title: "Station stops",
+    description: "Every departure starts and ends at a station.",
+  },
+];
+
+const STEPS = [
+  {
+    title: "Search your journey",
+    description: "Choose your From and To stations and a journey date.",
+  },
+  {
+    title: "Compare trains",
+    description:
+      "Review departures, durations, fares and whole-journey seat availability.",
+  },
+  {
+    title: "Complete your booking",
+    description:
+      "Passenger booking and payment screens are the next phase of the rollout.",
+  },
+];
+
 export default function HomePage() {
   return (
     <PublicShell>
       <main>
-        {/* Hero */}
-        <section className="relative overflow-hidden border-b border-white/5 bg-slate-950">
+        {/* Hero with the real search */}
+        <section className="relative isolate overflow-hidden border-b border-white/5">
+          <Image
+            src="/images/home/bangladesh-railway-train-05.jpg"
+            alt=""
+            fill
+            priority
+            sizes="100vw"
+            className="-z-20 object-cover object-center"
+          />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(37,99,235,0.22),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(14,165,233,0.12),transparent_50%)]"
+            className="absolute inset-0 -z-10 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-950/40"
           />
-          <div className="relative mx-auto grid w-full max-w-7xl items-center gap-12 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-2 lg:px-8 lg:py-24">
-            <div>
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(37,99,235,0.3),transparent_55%)]"
+          />
+
+          <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
+            <div className="max-w-3xl">
               <Badge tone="blue">Bangladesh railway travel</Badge>
-              <h1 className="mt-5 text-4xl font-semibold tracking-tight text-white sm:text-5xl">
+              <h1 className="mt-5 text-4xl font-semibold tracking-tight text-white sm:text-5xl lg:text-6xl">
                 Your Journey, Our Priority
               </h1>
-              <p className="mt-5 max-w-xl text-base leading-7 text-slate-300 sm:text-lg">
+              <p className="mt-5 max-w-2xl text-base leading-7 text-slate-200 sm:text-lg">
                 Discover a smarter and easier way to plan your railway journey with
                 RailWay BD.
               </p>
@@ -89,159 +124,48 @@ export default function HomePage() {
                 <Link href="#search" className={PRIMARY_CTA}>
                   Book Your Journey
                 </Link>
-                <Link href="#popular-routes" className={SECONDARY_CTA}>
-                  Explore Routes
+                <Link href="#journeys" className={SECONDARY_CTA}>
+                  Explore Journey Experiences
                 </Link>
               </div>
             </div>
 
-            {/* Decorative journey card - no invented stations, prices or times. */}
-            <div className="relative mx-auto w-full max-w-md lg:max-w-none">
-              <div
-                aria-hidden="true"
-                className="absolute -inset-4 rounded-[2rem] bg-blue-500/10 blur-2xl"
-              />
-              <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 p-6 shadow-2xl sm:p-8">
-                <div
-                  aria-hidden="true"
-                  className="absolute -right-20 -top-20 h-56 w-56 rounded-full bg-blue-500/20 blur-3xl"
-                />
-                <div className="relative">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Journey planner
-                    </span>
-                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300 ring-1 ring-inset ring-blue-500/25">
-                      <TrainIcon className="h-5 w-5" />
-                    </span>
-                  </div>
-
-                  <div className="mt-10 flex items-center gap-2">
-                    <div className="flex flex-col items-center gap-1.5">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/15 text-blue-300 ring-1 ring-inset ring-blue-500/30">
-                        <StationIcon className="h-4 w-4" />
-                      </span>
-                      <span className="text-[10px] uppercase tracking-wide text-slate-500">
-                        Origin
-                      </span>
-                    </div>
-                    <div className="relative h-px flex-1 bg-gradient-to-r from-blue-500/60 via-slate-500/40 to-blue-500/60">
-                      <span className="absolute left-1/2 top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-slate-900 text-blue-300 ring-1 ring-inset ring-white/10">
-                        <TrainIcon className="h-4 w-4" />
-                      </span>
-                    </div>
-                    <div className="flex flex-col items-center gap-1.5">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/15 text-blue-300 ring-1 ring-inset ring-blue-500/30">
-                        <StationIcon className="h-4 w-4" />
-                      </span>
-                      <span className="text-[10px] uppercase tracking-wide text-slate-500">
-                        Destination
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-10 space-y-3">
-                    <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3">
-                      <div>
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500">
-                          Step 1
-                        </p>
-                        <p className="mt-0.5 text-sm text-slate-200">
-                          Choose stations and a date
-                        </p>
-                      </div>
-                      <RouteIcon className="h-5 w-5 text-blue-400" />
-                    </div>
-                    <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3">
-                      <div>
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500">
-                          Step 2
-                        </p>
-                        <p className="mt-0.5 text-sm text-slate-200">
-                          Review matching schedules
-                        </p>
-                      </div>
-                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[10px] font-medium text-slate-400 ring-1 ring-inset ring-white/10">
-                        Soon
-                      </span>
-                    </div>
-                  </div>
+            <div
+              id="search"
+              className="mt-10 scroll-mt-24 rounded-2xl border border-white/10 bg-slate-950/80 p-4 shadow-2xl backdrop-blur sm:p-6"
+            >
+              <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-white">Find your train</h2>
+                  <p className="text-xs text-slate-400">
+                    Choose stations and a date to see real departures.
+                  </p>
                 </div>
+                <p className="text-xs text-slate-500">Asia/Dhaka time</p>
               </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Train search */}
-        <section
-          id="search"
-          className="scroll-mt-20 border-b border-white/5 bg-slate-900/40 py-16 sm:py-20"
-        >
-          <div className="mx-auto w-full max-w-5xl px-4 sm:px-6 lg:px-8">
-            <div className="max-w-2xl">
-              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Find your train
-              </h2>
-              <p className="mt-2 text-sm text-slate-400 sm:text-base">
-                Choose your stations and journey date. Station data is loaded from the
-                live railway network when you are signed in.
-              </p>
-            </div>
-            <div className="mt-8 rounded-2xl border border-white/10 bg-slate-950/60 p-4 shadow-xl sm:p-6">
               <TrainSearch />
             </div>
           </div>
         </section>
 
-        {/* Popular routes */}
-        <section
-          id="popular-routes"
-          className="scroll-mt-20 border-b border-white/5 bg-slate-950 py-16 sm:py-20"
-        >
+        {/* Travel benefits */}
+        <section className="border-b border-white/5 bg-slate-950 py-16 sm:py-20">
           <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Popular routes
+                Why travel with RailWay BD
               </h2>
               <p className="mt-2 text-sm text-slate-400 sm:text-base">
-                Route data is currently served by the authenticated administration API,
-                so a public route catalogue is not available yet.
-              </p>
-            </div>
-
-            <div className="mt-8 rounded-2xl border border-dashed border-white/10 bg-slate-900/40 p-8 text-center sm:p-12">
-              <RouteIcon className="mx-auto h-8 w-8 text-blue-400" />
-              <h3 className="mt-4 text-base font-semibold text-white">
-                Public route browsing is coming soon
-              </h3>
-              <p className="mx-auto mt-1 max-w-md text-sm text-slate-400">
-                Once public route data is available, popular journeys will be listed
-                here. Nothing is shown yet rather than inventing routes or prices.
-              </p>
-              <Link href="#search" className={`${SECONDARY_CTA} mt-6`}>
-                Start with a journey search
-              </Link>
-            </div>
-          </div>
-        </section>
-
-        {/* Features */}
-        <section className="border-b border-white/5 bg-slate-900/40 py-16 sm:py-20">
-          <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="max-w-2xl">
-              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Built for the whole journey
-              </h2>
-              <p className="mt-2 text-sm text-slate-400 sm:text-base">
-                The platform combines travel planning with the operations behind it.
+                Built around real railway data, secure payments and the details that
+                matter on travel day.
               </p>
             </div>
 
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {FEATURES.map(({ title, description, icon: Icon }) => (
+              {BENEFITS.map(({ title, description, icon: Icon }) => (
                 <div
                   key={title}
-                  className="rounded-2xl border border-white/10 bg-slate-950/60 p-5"
+                  className="rounded-2xl border border-white/10 bg-slate-900/60 p-5"
                 >
                   <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400 ring-1 ring-inset ring-blue-500/20">
                     <Icon className="h-5 w-5" />
@@ -251,11 +175,74 @@ export default function HomePage() {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
+
+        {/* Journey experiences with real Bangladesh Railway photography */}
+        <section
+          id="journeys"
+          className="scroll-mt-20 border-b border-white/5 bg-slate-900/40 py-16 sm:py-20"
+        >
+          <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="max-w-2xl">
+              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+                Journey experiences
+              </h2>
+              <p className="mt-2 text-sm text-slate-400 sm:text-base">
+                A glimpse of rail travel across Bangladesh, photographed on the
+                network.
+              </p>
+            </div>
+
+            <div className="mt-10 grid gap-5 md:grid-cols-3">
+              {EXPERIENCES.map((experience) => (
+                <figure
+                  key={experience.src}
+                  className="overflow-hidden rounded-2xl border border-white/10 bg-slate-950/60"
+                >
+                  <div className="relative aspect-[4/3] overflow-hidden">
+                    <Image
+                      src={experience.src}
+                      alt={experience.alt}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 33vw"
+                      className="object-cover"
+                    />
+                  </div>
+                  <figcaption className="p-5">
+                    <h3 className="text-sm font-semibold text-white">
+                      {experience.title}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-400">
+                      {experience.description}
+                    </p>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
 
             <p className="mt-6 text-xs text-slate-500">
-              Booking, payment and management APIs are in place; passenger-facing booking
-              screens are being rolled out.
+              Photography from Wikimedia Commons, licensed CC BY-SA 4.0.
+              Attribution details are included with the image assets.
             </p>
+          </div>
+        </section>
+
+        {/* Route search - no invented popular routes */}
+        <section className="border-b border-white/5 bg-slate-950 py-12 sm:py-14">
+          <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+            <div className="max-w-2xl">
+              <h2 className="text-lg font-semibold text-white sm:text-xl">
+                Route search without guesswork
+              </h2>
+              <p className="mt-1 text-sm text-slate-400">
+                Pick any From and To station to see the trains that actually serve
+                that pair on your date. No invented routes, prices or availability.
+              </p>
+            </div>
+            <Link href="#search" className={SECONDARY_CTA}>
+              Search a route
+            </Link>
           </div>
         </section>
 
@@ -289,8 +276,8 @@ export default function HomePage() {
             </ol>
 
             <p className="mt-6 text-xs text-slate-500">
-              Train search results and the passenger booking screens are not available in
-              this build yet.
+              Search and train comparison are live. Online booking and payment
+              screens are being rolled out.
             </p>
           </div>
         </section>

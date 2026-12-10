@@ -105,6 +105,15 @@ export function InventoryIcon(props: IconProps) {
   );
 }
 
+export function SwapIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 8h16M16 4l4 4-4 4" />
+      <path d="M20 16H4M8 12l-4 4 4 4" />
+    </Icon>
+  );
+}
+
 export function MenuIcon(props: IconProps) {
   return (
     <Icon {...props}>
