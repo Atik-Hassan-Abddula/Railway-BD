@@ -8,6 +8,7 @@ import { useSession } from "@/lib/auth-client";
 import type { BookingPassengerPayload, BookingRecord } from "@/types/booking.types";
 import type { PublicTrainScheduleDetails } from "@/types/public-search.types";
 import { formatScheduleDateTime } from "@/components/schedules/schedule-utils";
+import { toJourneyDateKey } from "@/utils/date-time";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -310,9 +311,7 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
             <div>
               <dt className="text-xs text-slate-500">Journey date</dt>
               <dd className="text-slate-200">
-                {typeof result.journeyDate === "string"
-                  ? result.journeyDate.slice(0, 10)
-                  : String(result.journeyDate).slice(0, 10)}
+                {toJourneyDateKey(result.journeyDate) || "—"}
               </dd>
             </div>
             <div>

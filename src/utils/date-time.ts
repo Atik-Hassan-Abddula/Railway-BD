@@ -12,6 +12,20 @@ export function toDateKey(date: Date = new Date()): string {
   }).format(date);
 }
 
+/**
+ * Journey dates are Dhaka calendar days, even when MongoDB stores the instant
+ * as the previous UTC day (e.g. 2030-01-14T18:00:00Z = 2030-01-15 in Dhaka).
+ * Returns `YYYY-MM-DD`, or "" for missing/invalid values - never slices ISO.
+ */
+export function toJourneyDateKey(
+  value: Date | string | null | undefined,
+): string {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return toDateKey(date);
+}
+
 /** Returns true only for a real `YYYY-MM-DD` calendar date. */
 export function isValidDateKey(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

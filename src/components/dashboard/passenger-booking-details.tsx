@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import type { BookingRecord } from "@/types/booking.types";
 import { formatScheduleDateTime } from "@/components/schedules/schedule-utils";
+import { toJourneyDateKey } from "@/utils/date-time";
 import { Alert } from "@/components/ui/alert";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,12 +17,6 @@ function statusTone(status: string): BadgeTone {
   if (status === "PENDING" || status === "PAYMENT_REVIEW") return "amber";
   if (status === "CANCELLED" || status === "EXPIRED") return "red";
   return "slate";
-}
-
-function asDateKey(value: unknown): string {
-  if (!value) return "—";
-  const raw = value instanceof Date ? value.toISOString() : String(value);
-  return raw.slice(0, 10);
 }
 
 export function PassengerBookingDetails({ bookingId }: { bookingId: string }) {
@@ -129,7 +124,7 @@ export function PassengerBookingDetails({ bookingId }: { bookingId: string }) {
             {booking.reference}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Journey {asDateKey(booking.journeyDate)} · created{" "}
+            Journey {toJourneyDateKey(booking.journeyDate) || "—"} · created{" "}
             {booking.createdAt ? formatScheduleDateTime(booking.createdAt) : "—"}
           </p>
         </div>
