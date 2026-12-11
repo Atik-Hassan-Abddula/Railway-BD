@@ -45,6 +45,17 @@ export function TrainIcon(props: IconProps) {
   );
 }
 
+export function CoachIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="5" width="18" height="12" rx="2" />
+      <path d="M3 11h18" />
+      <path d="M7 17v3M17 17v3" />
+      <path d="M7 8h3M14 8h3" />
+    </Icon>
+  );
+}
+
 export function StationIcon(props: IconProps) {
   return (
     <Icon {...props}>

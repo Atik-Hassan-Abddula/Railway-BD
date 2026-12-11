@@ -9,8 +9,14 @@ import { objectIdSchema } from "@/validations/common.schema";
 
 export const GET = withApiHandler(async (request: NextRequest) => {
   const user = await requireAuthenticatedUser();
-  const query = parseQuery(request, coachListQuerySchema);
+  const id = request.nextUrl.searchParams.get("id");
   const scope = await getStationScopeIds(user);
+
+  if (id) {
+    return apiSuccess(await coachService.getById(objectIdSchema.parse(id), scope));
+  }
+
+  const query = parseQuery(request, coachListQuerySchema);
   const result = await coachService.list(query, scope);
   return apiSuccess(result.items, { meta: result.meta });
 });

@@ -2,7 +2,14 @@ import { PERMISSIONS, type Permission } from "@/config/permissions.config";
 import type { Role } from "@/config/roles.config";
 import { hasPermission } from "@/lib/permissions";
 
-export type AdminNavIcon = "dashboard" | "train" | "station" | "route" | "schedule" | "inventory";
+export type AdminNavIcon =
+  | "dashboard"
+  | "train"
+  | "coach"
+  | "station"
+  | "route"
+  | "schedule"
+  | "inventory";
 
 export interface AdminNavItem {
   label: string;
@@ -22,6 +29,12 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     href: "/admin/trains",
     permission: PERMISSIONS.TRAIN_MANAGE,
     icon: "train",
+  },
+  {
+    label: "Coaches",
+    href: "/admin/coaches",
+    permission: PERMISSIONS.COACH_READ,
+    icon: "coach",
   },
   {
     label: "Stations",

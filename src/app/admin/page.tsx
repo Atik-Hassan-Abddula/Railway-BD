@@ -130,6 +130,21 @@ export default async function AdminDashboardPage() {
           </Link>
         ) : null}
 
+        {hasPermission(user.role, PERMISSIONS.COACH_READ) ? (
+          <Link
+            href="/admin/coaches"
+            className="group rounded-xl border border-white/10 bg-slate-900/60 p-5 transition-colors hover:border-blue-500/30 hover:bg-slate-900"
+          >
+            <h2 className="text-sm font-semibold text-white">Coach management</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Configure coaches, seat capacity, activation and seat generation.
+            </p>
+            <span className="mt-4 inline-block text-xs font-medium text-blue-400 group-hover:text-blue-300">
+              Open →
+            </span>
+          </Link>
+        ) : null}
+
         {hasPermission(user.role, PERMISSIONS.STATION_MANAGE) ? (
           <Link
             href="/admin/stations"
@@ -193,7 +208,7 @@ export default async function AdminDashboardPage() {
         <div className="rounded-xl border border-dashed border-white/10 p-5">
           <h2 className="text-sm font-semibold text-slate-300">More modules coming soon</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Coaches and seats will appear here in later phases.
+            Additional operational modules will appear here as they are rolled out.
           </p>
         </div>
       </div>

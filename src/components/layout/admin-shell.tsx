@@ -12,6 +12,7 @@ import { ThemeToggle } from "@/components/layout/theme-toggle";
 import {
   CalendarIcon,
   CloseIcon,
+  CoachIcon,
   DashboardIcon,
   InventoryIcon,
   LogoutIcon,
@@ -35,6 +36,7 @@ export interface AdminShellProps {
 
 function NavIcon({ icon }: { icon: AdminNavIcon }) {
   const className = "h-5 w-5 shrink-0";
+  if (icon === "coach") return <CoachIcon className={className} />;
   if (icon === "station") return <StationIcon className={className} />;
   if (icon === "route") return <RouteIcon className={className} />;
   if (icon === "schedule") return <CalendarIcon className={className} />;

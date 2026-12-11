@@ -1,5 +1,10 @@
 import { Types } from "mongoose";
-import { ConflictError, NotFoundError, ValidationError } from "@/lib/api-error";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "@/lib/api-error";
 import { emptyPaginatedResult } from "@/repositories/base.repository";
 import { coachRepository } from "@/repositories/coach.repository";
 import { routeRepository } from "@/repositories/route.repository";
@@ -26,9 +31,23 @@ export const coachService = {
     });
   },
 
-  async getById(id: string) {
+  async getById(id: string, scopeIds: string[] | null = null) {
     const coach = await coachRepository.findById(id);
     if (!coach) throw new NotFoundError("Coach");
+
+    // Station-scoped staff may only read coaches of trains serving their
+    // assigned stations, mirroring the list endpoint. Passengers are global.
+    if (scopeIds) {
+      const routeIds = await routeRepository.findIdsByStationIds(scopeIds);
+      const trainIds =
+        routeIds.length > 0
+          ? await scheduleRepository.findTrainIdsByRouteIds(routeIds)
+          : [];
+      if (!trainIds.includes(String(coach.trainId))) {
+        throw new ForbiddenError("This coach is not associated with your stations");
+      }
+    }
+
     return coach;
   },
 
