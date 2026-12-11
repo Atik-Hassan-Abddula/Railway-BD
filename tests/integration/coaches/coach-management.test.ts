@@ -70,6 +70,7 @@ import {
 import { hasPermission } from "@/lib/permissions";
 import type { CurrentUser } from "@/lib/session";
 import { coachService } from "@/services/coach.service";
+import { createCoachSchema } from "@/validations/coach.schema";
 import { GET, POST } from "@/app/api/v1/coaches/route";
 
 const COACH_ID = "64b7f0c2a1b2c3d4e5f60718";
@@ -91,6 +92,7 @@ function coach(overrides: Record<string, unknown> = {}) {
     code: "C1",
     coachType: "AC_CHAIR",
     capacity: 10,
+    baseFare: 800,
     order: 1,
     isActive: true,
     ...overrides,
@@ -144,12 +146,18 @@ describe("coach service - create", () => {
       code: "C9",
       coachType: "AC_CHAIR",
       capacity: 10,
+      baseFare: 800,
     });
 
     expect(trainFindByIdMock).toHaveBeenCalledWith(TRAIN_ID);
     const [data] = coachCreateMock.mock.calls[0];
     expect(String(data.trainId)).toBe(TRAIN_ID);
-    expect(data).toMatchObject({ code: "C9", coachType: "AC_CHAIR", capacity: 10 });
+    expect(data).toMatchObject({
+      code: "C9",
+      coachType: "AC_CHAIR",
+      capacity: 10,
+      baseFare: 800,
+    });
     expect(result._id).toBe(COACH_ID);
   });
 
@@ -244,6 +252,15 @@ describe("coach service - update", () => {
     );
   });
 
+  it("updates the Admin coach baseFare", async () => {
+    await coachService.update(COACH_ID, { baseFare: 950 });
+
+    expect(coachUpdateMock).toHaveBeenCalledWith(
+      COACH_ID,
+      expect.objectContaining({ baseFare: 950 }),
+    );
+  });
+
   it("rejects capacity below the existing seat count", async () => {
     seatCountByCoachMock.mockResolvedValue(8);
 
@@ -272,6 +289,23 @@ describe("coach service - update", () => {
   });
 });
 
+describe("coach baseFare validation", () => {
+  const base = { trainId: TRAIN_ID, code: "C1", capacity: 10 };
+
+  it("accepts a finite non-negative amount, null and omission", () => {
+    expect(createCoachSchema.safeParse({ ...base, baseFare: 800 }).success).toBe(true);
+    expect(createCoachSchema.safeParse({ ...base, baseFare: "950" }).success).toBe(true);
+    expect(createCoachSchema.safeParse({ ...base, baseFare: null }).success).toBe(true);
+    expect(createCoachSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("rejects negative, non-finite and excessive amounts", () => {
+    for (const baseFare of [-1, Infinity, "not-a-number", 1_000_001]) {
+      expect(createCoachSchema.safeParse({ ...base, baseFare }).success).toBe(false);
+    }
+  });
+});
+
 describe("coach routes", () => {
   function request(
     method: "GET" | "POST",
@@ -295,6 +329,7 @@ describe("coach routes", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.data._id).toBe(COACH_ID);
+    expect(body.data.baseFare).toBe(800);
   });
 
   it("rejects an invalid coach id", async () => {

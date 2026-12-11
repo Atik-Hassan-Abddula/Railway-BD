@@ -5,14 +5,16 @@
  */
 
 export interface PriceSeatInfo {
+  coachId: string;
   coachCode: string;
   coachType: string;
   seatNumber: string;
+  /** Server-provided per-coach fare; never calculated in the browser. */
+  fare: number | null;
 }
 
 export interface PriceLine extends PriceSeatInfo {
   seatId: string;
-  fare: number | null;
 }
 
 export interface PriceBreakdown {
@@ -27,17 +29,16 @@ export interface PriceBreakdown {
 export function buildPriceBreakdown(
   selectedSeatIds: readonly string[],
   seatIndex: ReadonlyMap<string, PriceSeatInfo>,
-  faresByCoachType: Readonly<Record<string, number | null>>,
 ): PriceBreakdown {
   const lines = selectedSeatIds.map((seatId): PriceLine => {
     const seat = seatIndex.get(seatId);
-    const fare = seat ? (faresByCoachType[seat.coachType] ?? null) : null;
     return {
       seatId,
+      coachId: seat?.coachId ?? "",
       seatNumber: seat?.seatNumber ?? seatId,
       coachCode: seat?.coachCode ?? "Coach",
       coachType: seat?.coachType ?? "UNKNOWN",
-      fare: typeof fare === "number" ? fare : null,
+      fare: typeof seat?.fare === "number" ? seat.fare : null,
     };
   });
 

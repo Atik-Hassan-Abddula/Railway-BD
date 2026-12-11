@@ -5,6 +5,7 @@ import {
   buildSeatCountPath,
   buildCoachPayload,
   coachFormValuesFromRecord,
+  coachSeatSummary,
   coachTypeLabel,
   validateCoachForm,
   type CoachFormValues,
@@ -15,6 +16,7 @@ const validValues: CoachFormValues = {
   code: " c1 ",
   coachType: "AC_CHAIR",
   capacity: "12",
+  baseFare: "800",
   order: "1",
   isActive: true,
 };
@@ -60,6 +62,19 @@ describe("validateCoachForm", () => {
       });
   });
 
+  it("validates the optional base fare bounds", () => {
+    expect(validateCoachForm({ ...validValues, baseFare: "" })).toEqual({});
+    expect(validateCoachForm({ ...validValues, baseFare: "-1" })).toMatchObject({
+      baseFare: expect.stringContaining("between 0"),
+    });
+    expect(validateCoachForm({ ...validValues, baseFare: "1000001" })).toMatchObject({
+      baseFare: expect.stringContaining("between 0"),
+    });
+    expect(validateCoachForm({ ...validValues, baseFare: "not-a-number" })).toMatchObject({
+      baseFare: "Enter a valid BDT amount.",
+    });
+  });
+
   it("rejects a negative order and an overlong code", () => {
     const errors = validateCoachForm({
       ...validValues,
@@ -72,16 +87,61 @@ describe("validateCoachForm", () => {
   });
 });
 
+describe("coachSeatSummary", () => {
+  it("distinguishes capacity from generated seats", () => {
+    expect(coachSeatSummary(10, 0)).toEqual({
+      label: "0/10",
+      capacity: 10,
+      generated: 0,
+      needsGeneration: true,
+      complete: false,
+      overCapacity: false,
+    });
+    expect(coachSeatSummary(10, 10)).toMatchObject({
+      label: "10/10",
+      needsGeneration: false,
+      complete: true,
+    });
+    expect(coachSeatSummary(2, 0)).toMatchObject({ label: "0/2", needsGeneration: true });
+    expect(coachSeatSummary(2, 2)).toMatchObject({ label: "2/2", complete: true });
+  });
+
+  it("never turns an unknown count into zero", () => {
+    expect(coachSeatSummary(10, null)).toMatchObject({
+      label: "Unavailable",
+      generated: null,
+      complete: false,
+    });
+  });
+
+  it("flags over-capacity data without hiding it", () => {
+    expect(coachSeatSummary(10, 12)).toMatchObject({
+      label: "12/10",
+      overCapacity: true,
+      complete: true,
+    });
+  });
+});
+
 describe("coach form helpers", () => {
+  it("submits capacity 2 and 10 unchanged", () => {
+    expect(buildCoachPayload({ ...validValues, capacity: "2" }).capacity).toBe(2);
+    expect(buildCoachPayload({ ...validValues, capacity: "10" }).capacity).toBe(10);
+  });
   it("normalizes the mutation payload", () => {
     expect(buildCoachPayload(validValues)).toEqual({
       trainId: "64b7f0c2a1b2c3d4e5f60718",
       code: "C1",
       coachType: "AC_CHAIR",
       capacity: 12,
+      baseFare: 800,
       order: 1,
       isActive: true,
     });
+  });
+
+  it("clears the override with null when the base fare is empty", () => {
+    expect(buildCoachPayload({ ...validValues, baseFare: "" }).baseFare).toBeNull();
   });
 
   it("builds initial values from a record and safe defaults", () => {
@@ -100,14 +160,26 @@ describe("coach form helpers", () => {
       code: "C1",
       coachType: "SLEEPER",
       capacity: "20",
+      baseFare: "",
       order: "3",
       isActive: false,
     });
+
+    expect(
+      coachFormValuesFromRecord({
+        _id: "coach-2",
+        trainId: "train-1",
+        code: "C2",
+        capacity: 10,
+        baseFare: 950,
+      }).baseFare,
+    ).toBe("950");
 
     expect(coachFormValuesFromRecord(null)).toMatchObject({
       trainId: "",
       code: "",
       coachType: "NON_AC_CHAIR",
+      baseFare: "",
       isActive: true,
     });
   });

@@ -28,6 +28,21 @@ export interface BookingSeatAssignment {
   status: string;
 }
 
+export interface BookingFareSnapshot {
+  seatId: string;
+  coachId: string;
+  coachCode?: string | null;
+  coachType?: string | null;
+  baseAmount: number;
+  reservationCharge: number;
+  vatPercent: number;
+  multiplier: number;
+  perSeatAmount: number;
+  fareRuleId?: string | null;
+  fareSource: "COACH_BASE_FARE" | "FARE_RULE";
+  calculatedAt?: string;
+}
+
 export interface BookingRecord {
   _id: string;
   reference: string;
@@ -42,6 +57,8 @@ export interface BookingRecord {
   contactPhone?: string | null;
   contactEmail?: string | null;
   totalAmount: number;
+  /** Immutable per-seat pricing captured at booking creation. */
+  fareSnapshot?: BookingFareSnapshot[];
   status: BookingStatus;
   paymentStatus: PaymentStatus;
   expiresAt?: string | null;

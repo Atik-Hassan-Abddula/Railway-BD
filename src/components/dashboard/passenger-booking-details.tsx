@@ -226,6 +226,80 @@ export function PassengerBookingDetails({ bookingId }: { bookingId: string }) {
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-slate-900/50 p-5">
+        <h2 className="text-base font-semibold text-white">Fare</h2>
+        {booking.fareSnapshot && booking.fareSnapshot.length > 0 ? (
+          <>
+            <ul className="mt-3 space-y-3">
+              {booking.fareSnapshot.map((line) => {
+                const seat = booking.seatAssignments?.find(
+                  (assignment) => assignment.seatId === line.seatId,
+                );
+                return (
+                  <li
+                    key={line.seatId}
+                    className="rounded-lg border border-white/10 bg-slate-950/40 p-3 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-slate-200">
+                        {line.coachCode ?? seat?.coachCode ?? "Coach"} · seat{" "}
+                        {seat?.seatNumber ?? line.seatId}
+                        {seat?.passengerName ? ` · ${seat.passengerName}` : ""}
+                      </span>
+                      <span className="font-semibold text-white">
+                        BDT {line.perSeatAmount}
+                      </span>
+                    </div>
+                    <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs text-slate-400 sm:grid-cols-2">
+                      <div className="flex justify-between gap-2">
+                        <dt>Base fare</dt>
+                        <dd className="text-slate-300">BDT {line.baseAmount}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt>Reservation charge</dt>
+                        <dd className="text-slate-300">BDT {line.reservationCharge}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt>VAT</dt>
+                        <dd className="text-slate-300">{line.vatPercent}%</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt>Schedule multiplier</dt>
+                        <dd className="text-slate-300">{line.multiplier}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt>Fare source</dt>
+                        <dd className="text-slate-300">
+                          {line.fareSource === "COACH_BASE_FARE"
+                            ? "Coach base fare"
+                            : "Fare rule"}
+                        </dd>
+                      </div>
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3 text-sm">
+              <span className="text-slate-400">Booking total</span>
+              <span className="text-lg font-semibold text-white">
+                BDT {booking.totalAmount}
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-slate-400">
+              Per-seat fare details were not recorded for this booking.
+            </p>
+            <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-950/40 px-3 py-2 text-sm">
+              <span className="text-slate-400">Stored booking total</span>
+              <span className="font-semibold text-white">BDT {booking.totalAmount}</span>
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-slate-900/50 p-5">
         <h2 className="text-base font-semibold text-white">Contact</h2>
         <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
           <div>

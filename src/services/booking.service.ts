@@ -196,6 +196,7 @@ interface SeatChoice {
   coachId: Types.ObjectId;
   coachCode: string;
   coachType: string;
+  coachBaseFare?: number | null;
 }
 
 interface BookingDetailsSource {
@@ -515,6 +516,7 @@ export const bookingService = {
           coachId: coach._id,
           coachCode: coach.code,
           coachType: coach.coachType,
+          coachBaseFare: coach.baseFare ?? null,
         });
       }
     }
@@ -529,15 +531,41 @@ export const bookingService = {
 
     const distanceKm = Math.abs(toStop.distanceKm - fromStop.distanceKm);
     const train = await trainRepository.findById(String(schedule.trainId));
-    const coachTypes = new Set(selectedSeats.map((seat) => seat.coachType));
-    const fare = await fareRuleService.calculateFare({
-      distanceKm,
-      passengerCount: input.passengers.length,
-      trainType: train?.trainType,
-      coachType: coachTypes.size === 1 ? [...coachTypes][0] : undefined,
-      fareMultiplier: schedule.fareMultiplier,
-    });
-    const totalAmount = fare.totalAmount;
+
+    // Price each selected seat against its own coach. The client never
+    // supplies a price, and mixed classes are no longer collapsed into one
+    // fare lookup.
+    const fareLines = [];
+    for (const seat of selectedSeats) {
+      const fare = await fareRuleService.calculateFare({
+        distanceKm,
+        passengerCount: 1,
+        trainType: train?.trainType,
+        coachType: seat.coachType,
+        coachBaseFare: seat.coachBaseFare,
+        fareMultiplier: schedule.fareMultiplier,
+      });
+      fareLines.push({ seat, fare });
+    }
+    const totalAmount = fareLines.reduce(
+      (sum, line) => sum + line.fare.perPassenger,
+      0,
+    );
+    const fareCalculatedAt = new Date();
+    const fareSnapshot = fareLines.map(({ seat, fare }) => ({
+      seatId: seat.seatId,
+      coachId: seat.coachId,
+      coachCode: seat.coachCode,
+      coachType: seat.coachType,
+      baseAmount: fare.baseAmount,
+      reservationCharge: fare.reservationCharge,
+      vatPercent: fare.vatPercent,
+      multiplier: fare.multiplier,
+      perSeatAmount: fare.perPassenger,
+      fareRuleId: fare.fareRuleId,
+      fareSource: fare.fareSource,
+      calculatedAt: fareCalculatedAt,
+    }));
 
     // The marker is written atomically with the decrement, so a crash can
     // never leave a decrement without a durable record to recover from.
@@ -570,6 +598,7 @@ export const bookingService = {
         contactPhone: input.contactPhone,
         contactEmail: input.contactEmail,
         totalAmount,
+        fareSnapshot,
         status: BOOKING_STATUSES.PENDING,
         paymentStatus: "PENDING",
         expiresAt,

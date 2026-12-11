@@ -87,6 +87,19 @@ describe("booking schema", () => {
       createBookingSchema.safeParse({ ...validBooking, journeyDate: "2026-99-99" }).success,
     ).toBe(false);
   });
+
+  it("strips client-supplied price and snapshot fields", () => {
+    const parsed = createBookingSchema.parse({
+      ...validBooking,
+      totalAmount: 1,
+      perPassenger: 1,
+      fareSnapshot: [{ perSeatAmount: 1 }],
+    });
+
+    expect(parsed).not.toHaveProperty("totalAmount");
+    expect(parsed).not.toHaveProperty("perPassenger");
+    expect(parsed).not.toHaveProperty("fareSnapshot");
+  });
 });
 
 describe("fare rule schema", () => {

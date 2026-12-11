@@ -615,6 +615,45 @@ export const publicSearchService = {
       inventory?.status === "OPEN" &&
       (inventory?.availableSeats ?? 0) > 0;
 
+    // Price every coach independently: two coaches of the same class may have
+    // different Admin-configured base fares.
+    const fareByCoachId = new Map<
+      string,
+      {
+        farePerSeat: number | null;
+        fareStatus: "AVAILABLE" | "UNAVAILABLE";
+        fareSource: "COACH_BASE_FARE" | "FARE_RULE" | null;
+      }
+    >();
+
+    for (const coach of coaches) {
+      try {
+        const fare = await fareRuleService.calculateFare({
+          distanceKm,
+          passengerCount: 1,
+          trainType: train.trainType,
+          coachType: coach.coachType,
+          coachBaseFare: coach.baseFare ?? null,
+          fareMultiplier: schedule.fareMultiplier,
+        });
+        fareByCoachId.set(String(coach._id), {
+          farePerSeat: fare.perPassenger,
+          fareStatus: "AVAILABLE",
+          fareSource: fare.fareSource,
+        });
+      } catch (error) {
+        if (error instanceof ServiceUnavailableError) {
+          fareByCoachId.set(String(coach._id), {
+            farePerSeat: null,
+            fareStatus: "UNAVAILABLE",
+            fareSource: null,
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+
     const coachMaps: PublicCoachMap[] = coaches.map((coach, index) => ({
       _id: String(coach._id),
       code: coach.code,
@@ -636,26 +675,24 @@ export const publicSearchService = {
           status,
         };
       }),
+      farePerSeat: fareByCoachId.get(String(coach._id))?.farePerSeat ?? null,
+      fareStatus: fareByCoachId.get(String(coach._id))?.fareStatus ?? "UNAVAILABLE",
+      fareSource: fareByCoachId.get(String(coach._id))?.fareSource ?? null,
     }));
 
+    // Compatibility summary: never imply one class price when same-class
+    // coaches differ or when any coach of that class is unpriced.
     const faresByCoachType: Record<string, number | null> = {};
     for (const coachType of new Set(coaches.map((coach) => coach.coachType))) {
-      try {
-        const fare = await fareRuleService.calculateFare({
-          distanceKm,
-          passengerCount: 1,
-          trainType: train.trainType,
-          coachType,
-          fareMultiplier: schedule.fareMultiplier,
-        });
-        faresByCoachType[coachType] = fare.perPassenger;
-      } catch (error) {
-        if (error instanceof ServiceUnavailableError) {
-          faresByCoachType[coachType] = null;
-        } else {
-          throw error;
-        }
-      }
+      const values = coaches
+        .filter((coach) => coach.coachType === coachType)
+        .map((coach) => fareByCoachId.get(String(coach._id))?.farePerSeat ?? null);
+      faresByCoachType[coachType] =
+        values.length > 0 &&
+        values.every((value) => value !== null) &&
+        new Set(values).size === 1
+          ? values[0]
+          : null;
     }
 
     return {

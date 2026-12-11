@@ -6,19 +6,29 @@ import type {
   UpdateFareRuleInput,
 } from "@/validations/fare-rule.schema";
 
+export type FareSource = "COACH_BASE_FARE" | "FARE_RULE";
+
 export interface FareCalculationInput {
   distanceKm: number;
   passengerCount: number;
   trainType?: string;
   coachType?: string;
+  /** Admin-configured Coach.baseFare (BDT per seat), if any. */
+  coachBaseFare?: number | null;
   fareMultiplier?: number;
 }
 
 export interface FareCalculationResult {
+  /** Rounded final amount for one seat (kept for existing callers). */
   perPassenger: number;
   totalAmount: number;
   currency: "BDT";
-  fareRuleId: string;
+  fareRuleId: string | null;
+  baseAmount: number;
+  reservationCharge: number;
+  vatPercent: number;
+  multiplier: number;
+  fareSource: FareSource;
 }
 
 export const fareRuleService = {
@@ -89,25 +99,40 @@ export const fareRuleService = {
       coachType: input.coachType,
     });
 
-    if (!rule) {
+    const hasCoachBaseFare =
+      input.coachBaseFare !== undefined && input.coachBaseFare !== null;
+    const ruleBase = rule
+      ? Math.max(rule.minimumFare ?? 0, rule.baseRatePerKm * input.distanceKm)
+      : null;
+
+    if (!hasCoachBaseFare && ruleBase === null) {
       throw new ServiceUnavailableError(
-        "No active fare rule matches this journey. Configure a fare rule first.",
+        "No fare is configured for this coach. Set a coach base fare or an active fare rule.",
       );
     }
 
-    const base = Math.max(rule.minimumFare ?? 0, rule.baseRatePerKm * input.distanceKm);
-    const withReservation = base + (rule.reservationCharge ?? 0);
-    const withVat = withReservation * (1 + (rule.vatPercent ?? 0) / 100);
+    // A coach base fare replaces only the distance/minimum base. A matched
+    // rule still contributes reservation charge, VAT and the multiplier.
+    const baseAmount = hasCoachBaseFare ? (input.coachBaseFare as number) : (ruleBase as number);
+    const reservationCharge = rule?.reservationCharge ?? 0;
+    const vatPercent = rule?.vatPercent ?? 0;
     const multiplier =
       input.fareMultiplier && input.fareMultiplier > 0 ? input.fareMultiplier : 1;
 
+    const withReservation = baseAmount + reservationCharge;
+    const withVat = withReservation * (1 + vatPercent / 100);
     const perPassenger = Math.round(withVat * multiplier);
 
     return {
       perPassenger,
       totalAmount: perPassenger * input.passengerCount,
       currency: "BDT",
-      fareRuleId: String(rule._id),
+      fareRuleId: rule ? String(rule._id) : null,
+      baseAmount,
+      reservationCharge,
+      vatPercent,
+      multiplier,
+      fareSource: hasCoachBaseFare ? "COACH_BASE_FARE" : "FARE_RULE",
     };
   },
 };

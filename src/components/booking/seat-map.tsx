@@ -25,8 +25,6 @@ export interface SeatMapProps {
   onToggleSeat?: (seatId: string) => void;
   maxSeats?: number;
   readOnly?: boolean;
-  /** Per-passenger fare by coach class, when the backend published one. */
-  faresByCoachType?: Record<string, number | null>;
 }
 
 export function SeatMap({
@@ -35,7 +33,6 @@ export function SeatMap({
   onToggleSeat,
   maxSeats = 6,
   readOnly = false,
-  faresByCoachType = {},
 }: SeatMapProps) {
   const [coachId, setCoachId] = useState<string | null>(null);
   const activeCoach =
@@ -53,6 +50,7 @@ export function SeatMap({
 
   const selected = new Set(selectedSeatIds);
   const atLimit = selectedSeatIds.length >= maxSeats;
+  const activeFareAvailable = typeof activeCoach?.farePerSeat === "number";
 
   return (
     <div className="space-y-4">
@@ -60,7 +58,7 @@ export function SeatMap({
         {coaches.map((coach) => {
           const available = coach.seats.filter((seat) => seat.status === "AVAILABLE").length;
           const active = coach._id === activeCoach?._id;
-          const fare = faresByCoachType[coach.coachType];
+          const fare = coach.farePerSeat;
           return (
             <button
               key={coach._id}
@@ -78,7 +76,7 @@ export function SeatMap({
               <span className="block text-sm font-semibold">{coach.code}</span>
               <span className="block text-[11px] text-slate-400">
                 {coach.coachType.replaceAll("_", " ")} · {available} free
-                {typeof fare === "number" ? ` · BDT ${fare}` : ""}
+                {typeof fare === "number" ? ` · BDT ${fare}` : " · Fare unavailable"}
               </span>
             </button>
           );
@@ -108,7 +106,10 @@ export function SeatMap({
               {activeCoach.seats.map((seat) => {
                 const isSelected = selected.has(seat._id);
                 const selectable =
-                  !readOnly && seat.status === "AVAILABLE" && (!atLimit || isSelected);
+                  !readOnly &&
+                  activeFareAvailable &&
+                  seat.status === "AVAILABLE" &&
+                  (!atLimit || isSelected);
                 return (
                   <button
                     key={seat._id}
@@ -118,9 +119,9 @@ export function SeatMap({
                     aria-label={`Seat ${seat.seatNumber}, ${STATUS_LABELS[seat.status]}${
                       isSelected ? ", selected" : ""
                     }${
-                      typeof faresByCoachType[activeCoach.coachType] === "number"
-                        ? `, BDT ${faresByCoachType[activeCoach.coachType]}`
-                        : ""
+                      typeof activeCoach.farePerSeat === "number"
+                        ? `, BDT ${activeCoach.farePerSeat}`
+                        : ", fare unavailable"
                     }`}
                     onClick={() => onToggleSeat?.(seat._id)}
                     className={cn(

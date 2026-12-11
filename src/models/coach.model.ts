@@ -10,6 +10,13 @@ const coachSchema = new Schema(
       default: "NON_AC_CHAIR",
     },
     capacity: { type: Number, required: true, min: 1 },
+    /**
+     * Optional Admin-configured base fare per seat in BDT. It replaces only
+     * the distance/minimum-fare base component; matched fare rules still
+     * contribute reservation charge, VAT and the schedule multiplier.
+     * Missing/null means "use the fare rule base".
+     */
+    baseFare: { type: Number, min: 0, max: 1_000_000 },
     order: { type: Number, min: 0, default: 0 },
     isActive: { type: Boolean, default: true },
   },

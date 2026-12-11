@@ -100,12 +100,19 @@ export interface PublicCoachSeat {
   status: PublicSeatStatus;
 }
 
+export type PublicCoachFareStatus = "AVAILABLE" | "UNAVAILABLE";
+export type PublicCoachFareSource = "COACH_BASE_FARE" | "FARE_RULE";
+
 export interface PublicCoachMap {
   _id: string;
   code: string;
   coachType: string;
   capacity: number;
   seats: PublicCoachSeat[];
+  /** Authoritative per-seat fare for this coach, or null when unavailable. */
+  farePerSeat: number | null;
+  fareStatus: PublicCoachFareStatus;
+  fareSource: PublicCoachFareSource | null;
 }
 
 /** Public, read-only seat map and journey details for one departure. */
@@ -138,6 +145,10 @@ export interface PublicTrainScheduleDetails {
     status: string;
   } | null;
   coaches: PublicCoachMap[];
-  /** Per-passenger fare for each coach class, or null when no rule matches. */
+  /**
+   * Backward-compatible class summary. A class is null when any coach of that
+   * class has no fare or when coaches of the same class have different fares.
+   * New clients should read `coaches[].farePerSeat`.
+   */
   faresByCoachType: Record<string, number | null>;
 }

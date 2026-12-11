@@ -203,6 +203,11 @@ beforeEach(() => {
     totalAmount: 450,
     currency: "BDT",
     fareRuleId: "rule-1",
+    baseAmount: 400,
+    reservationCharge: 20,
+    vatPercent: 0,
+    multiplier: 1,
+    fareSource: "FARE_RULE",
   });
   coachListByTrainMock.mockResolvedValue([
     {
@@ -344,12 +349,65 @@ describe("public seat map and journey details", () => {
           { _id: SEAT_1, seatNumber: "1", seatType: "WINDOW", status: "AVAILABLE" },
           { _id: SEAT_2, seatNumber: "2", seatType: "AISLE", status: "HELD" },
         ],
+        farePerSeat: 450,
+        fareStatus: "AVAILABLE",
+        fareSource: "FARE_RULE",
       },
     ]);
     expect(result.faresByCoachType).toEqual({ AC_CHAIR: 450 });
     expect(JSON.stringify(result)).not.toMatch(
       /(passengerId|passengerName|bookingId|paymentId|userId|contactPhone|contactEmail)/i,
     );
+  });
+
+  it("returns independent fares for two coaches of the same class", async () => {
+    const COACH_2 = "64b7f0c2a1b2c3d4e5f60730";
+    coachListByTrainMock.mockResolvedValueOnce([
+      {
+        _id: COACH_ID,
+        code: "C1",
+        coachType: "SLEEPER",
+        capacity: 2,
+        baseFare: 800,
+        isActive: true,
+      },
+      {
+        _id: COACH_2,
+        code: "C2",
+        coachType: "SLEEPER",
+        capacity: 1,
+        baseFare: 950,
+        isActive: true,
+      },
+    ]);
+    seatListByCoachMock.mockImplementation(async (id: string) =>
+      id === COACH_ID
+        ? [{ _id: SEAT_1, seatNumber: "1", seatType: "WINDOW", isActive: true }]
+        : [{ _id: SEAT_2, seatNumber: "1", seatType: "AISLE", isActive: true }],
+    );
+    calculateFareMock.mockImplementation(
+      async (input: { coachBaseFare?: number | null }) => ({
+        perPassenger: input.coachBaseFare ?? 450,
+        totalAmount: input.coachBaseFare ?? 450,
+        currency: "BDT",
+        fareRuleId: null,
+        baseAmount: input.coachBaseFare ?? 450,
+        reservationCharge: 0,
+        vatPercent: 0,
+        multiplier: 1,
+        fareSource: input.coachBaseFare ? "COACH_BASE_FARE" : "FARE_RULE",
+      }),
+    );
+
+    const result = await publicSearchService.getTrainScheduleDetails(SCHEDULE_ID, {});
+
+    expect(result.coaches.map((coach) => coach.farePerSeat)).toEqual([800, 950]);
+    expect(result.coaches.map((coach) => coach.fareSource)).toEqual([
+      "COACH_BASE_FARE",
+      "COACH_BASE_FARE",
+    ]);
+    // Same class, different prices: the compatibility field must not lie.
+    expect(result.faresByCoachType).toEqual({ SLEEPER: null });
   });
 
   it("marks every unreserved seat unavailable when inventory is sold out", async () => {

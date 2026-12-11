@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
+  MAX_COACH_BASE_FARE,
   buildCoachPayload,
   coachFormValuesFromRecord,
   coachTypeLabel,
@@ -121,9 +122,10 @@ export function CoachForm({
           onChange={(event) => update("capacity", event.target.value)}
           error={errorFor("capacity")}
           hint={
-            seatCount > 0
+            (seatCount > 0
               ? `${seatCount} seats already exist; capacity cannot go below that.`
-              : "1-500 seats."
+              : "1-500 seats.") +
+            " Seats are generated separately from Coach Details."
           }
           disabled={submitting}
         />
@@ -139,6 +141,21 @@ export function CoachForm({
           disabled={submitting}
         />
       </div>
+
+      <Input
+        label="Base Fare per Seat (BDT)"
+        name="baseFare"
+        type="number"
+        min={0}
+        max={MAX_COACH_BASE_FARE}
+        step="0.01"
+        value={values.baseFare}
+        onChange={(event) => update("baseFare", event.target.value)}
+        error={errorFor("baseFare")}
+        hint="Optional. Overrides only the distance/minimum base; Fare Rule reservation charge, VAT and schedule multiplier still apply. Leave empty to use Fare Rules."
+        placeholder="e.g. 800"
+        disabled={submitting}
+      />
 
       <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2.5">
         <input

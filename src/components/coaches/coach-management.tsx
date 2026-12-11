@@ -31,6 +31,7 @@ import {
   buildCoachDetailsPath,
   buildCoachListPath,
   buildSeatCountPath,
+  coachSeatSummary,
   coachTypeLabel,
 } from "@/components/coaches/coach-utils";
 
@@ -179,6 +180,10 @@ export function CoachManagement({
     return train ? `${train.name} (${train.code})` : "Train not in loaded list";
   }
 
+  const detailsSeatSummary = details
+    ? coachSeatSummary(details.capacity, detailsSeatCount)
+    : null;
+
   function openCreate() {
     setEditing(null);
     setFormSeatCount(0);
@@ -217,7 +222,10 @@ export function CoachManagement({
         setFeedback({ type: "success", message: `Coach "${input.code}" updated.` });
       } else {
         await apiClient.post<CoachRecord>("/api/v1/coaches", input);
-        setFeedback({ type: "success", message: `Coach "${input.code}" created.` });
+        setFeedback({
+          type: "success",
+          message: `Coach "${input.code}" created with capacity ${input.capacity}. Open Details and use Generate Seats to create its seats.`,
+        });
       }
       setFormOpen(false);
       setEditing(null);
@@ -403,6 +411,7 @@ export function CoachManagement({
                 <TableHeaderCell>Code</TableHeaderCell>
                 <TableHeaderCell>Train</TableHeaderCell>
                 <TableHeaderCell>Class</TableHeaderCell>
+                <TableHeaderCell>Base fare</TableHeaderCell>
                 <TableHeaderCell>Capacity</TableHeaderCell>
                 <TableHeaderCell>Seats</TableHeaderCell>
                 <TableHeaderCell>Status</TableHeaderCell>
@@ -413,13 +422,13 @@ export function CoachManagement({
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-10 text-center text-slate-400">
+                  <TableCell colSpan={9} className="py-10 text-center text-slate-400">
                     Loading coaches…
                   </TableCell>
                 </TableRow>
               ) : coaches.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-10 text-center text-slate-400">
+                  <TableCell colSpan={9} className="py-10 text-center text-slate-400">
                     {loadError
                       ? "Coaches could not be loaded."
                       : "No coaches have been configured yet."}
@@ -428,6 +437,8 @@ export function CoachManagement({
               ) : (
                 coaches.map((coach) => {
                   const count = seatCounts[coach._id];
+                  const seatSummary =
+                    count === undefined ? null : coachSeatSummary(coach.capacity, count);
                   return (
                     <TableRow key={coach._id}>
                       <TableCell className="font-mono text-xs text-blue-300">
@@ -439,16 +450,40 @@ export function CoachManagement({
                         </div>
                       </TableCell>
                       <TableCell>{coachTypeLabel(coach.coachType)}</TableCell>
+                      <TableCell>
+                        {coach.baseFare !== undefined && coach.baseFare !== null ? (
+                          <span className="font-medium text-white">BDT {coach.baseFare}</span>
+                        ) : (
+                          <span className="text-xs text-slate-500">Fare Rule</span>
+                        )}
+                      </TableCell>
                       <TableCell>{coach.capacity}</TableCell>
                       <TableCell>
-                        {count === undefined ? (
+                        {seatSummary === null ? (
                           <span className="text-slate-500">…</span>
-                        ) : count === null ? (
-                          <span className="text-slate-500">Unavailable</span>
                         ) : (
-                          <span className={count > coach.capacity ? "text-amber-300" : undefined}>
-                            {count}
-                          </span>
+                          <div className="space-y-1">
+                            <span
+                              className={
+                                seatSummary.overCapacity
+                                  ? "font-medium text-amber-300"
+                                  : seatSummary.complete
+                                    ? "font-medium text-emerald-300"
+                                    : "text-slate-300"
+                              }
+                            >
+                              {seatSummary.label}
+                            </span>
+                            {seatSummary.needsGeneration && canGenerateSeats ? (
+                              <button
+                                type="button"
+                                onClick={() => openDetails(coach)}
+                                className="block text-[11px] font-medium text-blue-400 hover:text-blue-300"
+                              >
+                                Generate seats →
+                              </button>
+                            ) : null}
+                          </div>
                         )}
                       </TableCell>
                       <TableCell>
@@ -594,8 +629,14 @@ export function CoachManagement({
                 ["Coach code", details.code],
                 ["Train", trainLabel(details.trainId)],
                 ["Class / type", coachTypeLabel(details.coachType)],
-                ["Capacity", String(details.capacity)],
-                ["Current seats", detailsSeatCount === null ? "Unavailable" : String(detailsSeatCount)],
+                [
+                  "Base fare per seat",
+                  details.baseFare !== undefined && details.baseFare !== null
+                    ? `BDT ${details.baseFare}`
+                    : "Uses Fare Rule",
+                ],
+                ["Seat capacity", String(details.capacity)],
+                ["Generated seats", detailsSeatSummary?.label ?? "Unavailable"],
                 ["Order", String(details.order ?? 0)],
                 ["Status", details.isActive === false ? "Inactive" : "Active"],
               ].map(([label, value]) => (
@@ -615,6 +656,15 @@ export function CoachManagement({
                 Generates the missing numbered seats up to the coach capacity.
                 Existing seats are never overwritten or deleted.
               </p>
+              {detailsSeatSummary?.needsGeneration ? (
+                <p className="mt-1 text-xs font-medium text-amber-300">
+                  {Math.max(
+                    0,
+                    details.capacity - (detailsSeatSummary.generated ?? 0),
+                  )}{" "}
+                  seat(s) still missing.
+                </p>
+              ) : null}
 
               {generationResult ? (
                 <Alert variant="success" className="mt-3">
@@ -634,18 +684,13 @@ export function CoachManagement({
                   <Button
                     size="sm"
                     loading={generating}
-                    disabled={
-                      generating ||
-                      (detailsSeatCount !== null &&
-                        detailsSeatCount >= details.capacity)
-                    }
+                    disabled={generating || Boolean(detailsSeatSummary?.complete)}
                     onClick={() => void generateSeats()}
                   >
                     Generate seats
                   </Button>
                 ) : null}
-                {detailsSeatCount !== null &&
-                detailsSeatCount >= details.capacity ? (
+                {detailsSeatSummary?.complete ? (
                   <span className="text-xs text-slate-500">
                     All configured seats already exist.
                   </span>

@@ -168,11 +168,13 @@ export function TrainScheduleDetailsView({ scheduleId }: TrainScheduleDetailsVie
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
-            {Object.entries(details.faresByCoachType).map(([coachType, fare]) => (
-              <span key={coachType}>
-                {coachType.replaceAll("_", " ")}:{" "}
+            {details.coaches.map((coach) => (
+              <span key={coach._id}>
+                {coach.code} · {coach.coachType.replaceAll("_", " ")}:{" "}
                 <strong className="text-slate-200">
-                  {fare === null ? "fare unavailable" : `BDT ${fare}`}
+                  {typeof coach.farePerSeat === "number"
+                    ? `BDT ${coach.farePerSeat}`
+                    : "fare unavailable"}
                 </strong>
               </span>
             ))}

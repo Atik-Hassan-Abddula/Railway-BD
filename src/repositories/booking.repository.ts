@@ -1,7 +1,11 @@
 import type { QueryFilter, UpdateQuery } from "mongoose";
 import { BOOKING_STATUSES } from "@/constants/booking-status";
 import { connectToDatabase } from "@/lib/mongodb";
-import { BookingModel, type Booking } from "@/models/booking.model";
+import {
+  BookingModel,
+  type Booking,
+  type BookingFareSnapshot,
+} from "@/models/booking.model";
 import { JourneyInventoryModel } from "@/models/journey-inventory.model";
 import { PassengerModel, type Passenger } from "@/models/passenger.model";
 import { SeatReservationModel, type SeatReservation } from "@/models/seat-reservation.model";
@@ -23,7 +27,11 @@ interface PassengerListParams {
 }
 
 export const bookingRepository = {
-  async create(data: Partial<Booking>) {
+  async create(
+    data: Omit<Partial<Booking>, "fareSnapshot"> & {
+      fareSnapshot?: BookingFareSnapshot[];
+    },
+  ) {
     await connectToDatabase();
     return BookingModel.create(data);
   },

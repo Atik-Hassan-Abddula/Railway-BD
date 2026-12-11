@@ -2,6 +2,34 @@ import { Schema, model, models, type InferSchemaType, type Model } from "mongoos
 import { BOOKING_STATUS_VALUES } from "@/constants/booking-status";
 import { PAYMENT_STATUS_VALUES } from "@/constants/payment-status";
 
+/**
+ * Immutable price evidence for one selected seat. Later Coach/FareRule changes
+ * never rewrite it, and payment/refund flows keep using booking.totalAmount.
+ */
+const fareSnapshotSchema = new Schema(
+  {
+    seatId: { type: Schema.Types.ObjectId, ref: "Seat", required: true },
+    coachId: { type: Schema.Types.ObjectId, ref: "Coach", required: true },
+    coachCode: { type: String, trim: true },
+    coachType: { type: String, trim: true },
+    baseAmount: { type: Number, required: true, min: 0 },
+    reservationCharge: { type: Number, required: true, min: 0 },
+    vatPercent: { type: Number, required: true, min: 0 },
+    multiplier: { type: Number, required: true, min: 0 },
+    perSeatAmount: { type: Number, required: true, min: 0 },
+    fareRuleId: { type: String, trim: true },
+    fareSource: {
+      type: String,
+      enum: ["COACH_BASE_FARE", "FARE_RULE"],
+      required: true,
+    },
+    calculatedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+export type BookingFareSnapshot = InferSchemaType<typeof fareSnapshotSchema>;
+
 const bookingSchema = new Schema(
   {
     /** Human-readable unique reference, e.g. RB-20261209-K4M2Q. */
@@ -38,6 +66,8 @@ const bookingSchema = new Schema(
     contactPhone: { type: String, trim: true },
     contactEmail: { type: String, trim: true, lowercase: true },
     totalAmount: { type: Number, required: true, min: 0, default: 0 },
+    /** Per-seat pricing evidence captured when the booking was created. */
+    fareSnapshot: { type: [fareSnapshotSchema], default: undefined },
     status: { type: String, enum: BOOKING_STATUS_VALUES, default: "PENDING" },
     paymentStatus: { type: String, enum: PAYMENT_STATUS_VALUES, default: "PENDING" },
     expiresAt: { type: Date },

@@ -348,9 +348,14 @@ beforeEach(() => {
   findByUserIdempotencyKeyMock.mockResolvedValue(null);
   calculateFareMock.mockResolvedValue({
     perPassenger: 450,
-    totalAmount: 900,
+    totalAmount: 450,
     currency: "BDT",
     fareRuleId: "rule-1",
+    baseAmount: 400,
+    reservationCharge: 20,
+    vatPercent: 0,
+    multiplier: 1,
+    fareSource: "FARE_RULE",
   });
 });
 
@@ -377,11 +382,13 @@ describe("selected-seat booking", () => {
         status: "HELD",
       }),
     ]);
+    expect(calculateFareMock).toHaveBeenCalledTimes(2);
     expect(calculateFareMock).toHaveBeenCalledWith(
       expect.objectContaining({
         distanceKm: 120,
-        passengerCount: 2,
+        passengerCount: 1,
         coachType: "AC_CHAIR",
+        coachBaseFare: null,
         fareMultiplier: 1,
       }),
     );
@@ -405,6 +412,64 @@ describe("selected-seat booking", () => {
       coachCode: "C1",
       coachType: "AC_CHAIR",
     });
+  });
+
+  it("prices mixed-class seats independently and snapshots each fare", async () => {
+    const COACH_2 = "64b7f0c2a1b2c3d4e5f60730";
+    coachListByTrainMock.mockResolvedValueOnce([
+      { ...coaches[0], baseFare: 800 },
+      {
+        ...coaches[0],
+        _id: COACH_2,
+        code: "D2",
+        coachType: "SLEEPER",
+        baseFare: 1200,
+      },
+    ]);
+    seatListByCoachMock.mockImplementation(async (id: string) =>
+      id === COACH_ID
+        ? [seats[0]]
+        : [{ _id: SEAT_OTHER, coachId: COACH_2, seatNumber: "9", order: 1, isActive: true }],
+    );
+    calculateFareMock.mockImplementation(
+      async (input: { coachBaseFare?: number | null }) => ({
+        perPassenger: input.coachBaseFare ?? 0,
+        totalAmount: input.coachBaseFare ?? 0,
+        currency: "BDT",
+        fareRuleId: null,
+        baseAmount: input.coachBaseFare ?? 0,
+        reservationCharge: 0,
+        vatPercent: 0,
+        multiplier: 1,
+        fareSource: "COACH_BASE_FARE",
+      }),
+    );
+
+    await bookingService.create(user, {
+      ...baseInput,
+      passengers: [passenger("Rahim"), passenger("Karim")],
+      selectedSeatIds: [SEAT_1, SEAT_OTHER],
+    });
+
+    expect(calculateFareMock).toHaveBeenCalledTimes(2);
+    const [data] = createBookingMock.mock.calls[0];
+    expect(data.totalAmount).toBe(2000);
+    expect(data.fareSnapshot).toEqual([
+      expect.objectContaining({
+        seatId: SEAT_1,
+        coachCode: "C1",
+        coachType: "AC_CHAIR",
+        perSeatAmount: 800,
+        fareSource: "COACH_BASE_FARE",
+      }),
+      expect.objectContaining({
+        seatId: SEAT_OTHER,
+        coachCode: "D2",
+        coachType: "SLEEPER",
+        perSeatAmount: 1200,
+        fareSource: "COACH_BASE_FARE",
+      }),
+    ]);
   });
 
   it("keeps the automatic allocation when no seats are selected", async () => {
@@ -559,8 +624,52 @@ describe("idempotent booking creation", () => {
 
     expect(result.reference).toBe("RB-EXISTING");
     expect(result.passengerCount).toBe(2);
+    expect((result as { fareSnapshot?: unknown }).fareSnapshot).toBeUndefined();
     expect(reserveInventorySeatsMock).not.toHaveBeenCalled();
     expect(createBookingMock).not.toHaveBeenCalled();
+  });
+
+  it("replays the original total and fare snapshot without recalculating", async () => {
+    const snapshot = [
+      {
+        seatId: SEAT_1,
+        coachId: COACH_ID,
+        coachCode: "C1",
+        coachType: "AC_CHAIR",
+        baseAmount: 800,
+        reservationCharge: 0,
+        vatPercent: 0,
+        multiplier: 1,
+        perSeatAmount: 800,
+        fareRuleId: null,
+        fareSource: "COACH_BASE_FARE",
+        calculatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    ];
+    findByUserIdempotencyKeyMock.mockResolvedValueOnce({
+      ...fingerprintedBooking,
+      totalAmount: 800,
+      fareSnapshot: snapshot,
+    });
+    calculateFareMock.mockResolvedValue({
+      perPassenger: 999,
+      totalAmount: 999,
+      currency: "BDT",
+      fareRuleId: "rule-new",
+      baseAmount: 999,
+      reservationCharge: 0,
+      vatPercent: 0,
+      multiplier: 1,
+      fareSource: "FARE_RULE",
+    });
+
+    const result = await bookingService.create(user, baseInput, {
+      idempotencyKey: key,
+    });
+
+    expect(calculateFareMock).not.toHaveBeenCalled();
+    expect(result.totalAmount).toBe(800);
+    expect((result as { fareSnapshot?: unknown }).fareSnapshot).toEqual(snapshot);
   });
 
   const mismatchedRequests: Array<[string, Partial<CreateBookingInput>]> = [

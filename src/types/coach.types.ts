@@ -5,6 +5,8 @@ export interface CoachRecord {
   code: string;
   coachType?: string;
   capacity: number;
+  /** Admin-configured base fare per seat in BDT. */
+  baseFare?: number | null;
   order?: number;
   isActive?: boolean;
   createdAt?: string;
@@ -17,6 +19,7 @@ export interface CoachMutationInput {
   code: string;
   coachType?: string;
   capacity: number;
+  baseFare?: number | null;
   order?: number;
   isActive?: boolean;
 }

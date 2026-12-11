@@ -142,13 +142,25 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
   }, []);
 
   const seatIndex = useMemo(() => {
-    const map = new Map<string, { coachCode: string; coachType: string; seatNumber: string }>();
+    const map = new Map<
+      string,
+      {
+        coachId: string;
+        coachCode: string;
+        coachType: string;
+        seatNumber: string;
+        fare: number | null;
+      }
+    >();
     for (const coach of details?.coaches ?? []) {
       for (const seat of coach.seats) {
         map.set(seat._id, {
+          coachId: coach._id,
           coachCode: coach.code,
           coachType: coach.coachType,
           seatNumber: seat.seatNumber,
+          // Server-provided per-coach fare; no client-side formula.
+          fare: typeof coach.farePerSeat === "number" ? coach.farePerSeat : null,
         });
       }
     }
@@ -156,18 +168,15 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
   }, [details]);
 
   const pricing = useMemo(
-    () =>
-      buildPriceBreakdown(
-        selectedSeatIds,
-        seatIndex,
-        details?.faresByCoachType ?? {},
-      ),
-    [selectedSeatIds, seatIndex, details],
+    () => buildPriceBreakdown(selectedSeatIds, seatIndex),
+    [selectedSeatIds, seatIndex],
   );
 
   function toggleSeat(seatId: string) {
     setConflict(null);
     setSubmitError(null);
+    // Defense in depth: the seat map already disables unpriced coaches.
+    if (typeof seatIndex.get(seatId)?.fare !== "number") return;
     if (selectedSeatIds.includes(seatId)) {
       const index = selectedSeatIds.indexOf(seatId);
       setSelectedSeatIds((current) => current.filter((id) => id !== seatId));
@@ -224,6 +233,12 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
     setSubmitError(null);
     setConflict(null);
     if (!validate()) return;
+    if (!pricing.complete) {
+      setSubmitError(
+        "Select seats with an available fare before creating the booking.",
+      );
+      return;
+    }
 
     const payload = {
       scheduleId,
@@ -474,7 +489,6 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
                 selectedSeatIds={selectedSeatIds}
                 onToggleSeat={toggleSeat}
                 maxSeats={MAX_PASSENGERS}
-                faresByCoachType={details.faresByCoachType}
               />
             </div>
             {!details.inventory ? (
@@ -490,9 +504,7 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
               <div className="mt-4 space-y-4">
                 {selectedSeatIds.map((seatId, index) => {
                   const seat = seatIndex.get(seatId);
-                  const seatFare = seat
-                    ? details.faresByCoachType[seat.coachType]
-                    : null;
+                  const seatFare = seat?.fare ?? null;
                   const passenger = passengers[index] ?? emptyPassenger();
                   return (
                     <fieldset
@@ -502,7 +514,9 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
                       <legend className="px-1 text-xs font-medium text-blue-300">
                         Passenger {index + 1} · {seat?.coachCode ?? "Coach"} seat{" "}
                         {seat?.seatNumber ?? seatId}
-                        {typeof seatFare === "number" ? ` · BDT ${seatFare}` : ""}
+                        {typeof seatFare === "number"
+                          ? ` · BDT ${seatFare}`
+                          : " · Fare unavailable"}
                       </legend>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Input
@@ -664,7 +678,7 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
                           : "text-sm font-semibold text-white"
                       }
                     >
-                      {line.fare === null ? "Server-priced" : `BDT ${line.fare}`}
+                      {line.fare === null ? "Fare unavailable" : `BDT ${line.fare}`}
                     </span>
                   </li>
                 ))}
@@ -678,18 +692,22 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
               </div>
               <div className="mt-1 flex items-center justify-between text-sm">
                 <dt className="text-slate-400">Seat subtotal</dt>
-                <dd className="text-slate-200">BDT {pricing.total}</dd>
+                <dd className="text-slate-200">
+                  {pricing.complete ? `BDT ${pricing.total}` : "Fare unavailable"}
+                </dd>
               </div>
               <div className="mt-2 flex items-end justify-between border-t border-white/10 pt-2">
                 <dt className="text-sm font-medium text-slate-200">Estimated total</dt>
-                <dd className="text-2xl font-semibold text-white">BDT {pricing.total}</dd>
+                <dd className="text-2xl font-semibold text-white">
+                  {pricing.complete ? `BDT ${pricing.total}` : "Fare unavailable"}
+                </dd>
               </div>
             </dl>
 
             {!pricing.complete && pricing.lines.length > 0 ? (
               <p className="mt-2 text-xs text-amber-300">
-                Some selected classes have no published fare rule. The server will
-                calculate their final price when the booking is created.
+                One or more selected coaches have no available fare. Deselect
+                those seats to continue; booking is disabled for this selection.
               </p>
             ) : null}
             <p className="mt-2 text-xs text-slate-500">
@@ -705,7 +723,9 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
             <Button
               type="submit"
               loading={submitting}
-              disabled={selectedSeatIds.length === 0 || !details.inventory}
+              disabled={
+                selectedSeatIds.length === 0 || !details.inventory || !pricing.complete
+              }
               className="sm:w-auto"
             >
               {submitting ? "Creating booking…" : "Create booking"}
@@ -722,7 +742,13 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
             {pricing.lines.length > 0 ? (
               <p className="text-sm text-slate-400 sm:ml-auto">
                 Estimated total{" "}
-                <strong className="text-base text-white">BDT {pricing.total}</strong>
+                <strong
+                  className={
+                    pricing.complete ? "text-base text-white" : "text-base text-amber-300"
+                  }
+                >
+                  {pricing.complete ? `BDT ${pricing.total}` : "Fare unavailable"}
+                </strong>
               </p>
             ) : null}
             <p className="text-xs text-slate-500">
