@@ -10,6 +10,7 @@ const {
   findExpiredHoldsMock,
   confirmForConfirmedBookingMock,
   deleteHeldReservationsMock,
+  claimForExpiryMock,
   getStationScopeMock,
 } = vi.hoisted(() => ({
   findByIdMock: vi.fn(),
@@ -21,6 +22,7 @@ const {
   findExpiredHoldsMock: vi.fn(),
   confirmForConfirmedBookingMock: vi.fn(),
   deleteHeldReservationsMock: vi.fn(),
+  claimForExpiryMock: vi.fn(),
   getStationScopeMock: vi.fn(async (): Promise<string[] | null> => null),
 }));
 
@@ -37,6 +39,14 @@ vi.mock("@/repositories/booking.repository", () => ({
     findExpiredHeldReservations: findExpiredHoldsMock,
     confirmSeatReservationsForConfirmedBooking: confirmForConfirmedBookingMock,
     deleteHeldSeatReservationsByIds: deleteHeldReservationsMock,
+    claimForExpiry: claimForExpiryMock,
+  },
+}));
+
+vi.mock("@/repositories/payment.repository", () => ({
+  paymentRepository: {
+    findPaidByBookingId: vi.fn(async () => null),
+    markReviewRequired: vi.fn(async () => null),
   },
 }));
 
@@ -84,6 +94,7 @@ beforeEach(() => {
   getStationScopeMock.mockResolvedValue(null);
   releaseSeatsMock.mockResolvedValue({ modifiedCount: 1 });
   deleteReservationsMock.mockResolvedValue({ deletedCount: 1 });
+  claimForExpiryMock.mockResolvedValue(makeBooking({ status: "EXPIRED" }));
 });
 
 describe("booking read ownership", () => {

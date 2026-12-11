@@ -8,6 +8,7 @@ import { signOut } from "@/lib/auth-client";
 import { cn } from "@/lib/cn";
 import type { AdminNavIcon, AdminNavItem } from "@/lib/admin-nav";
 import { Badge } from "@/components/ui/badge";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import {
   CalendarIcon,
   CloseIcon,
@@ -137,15 +138,18 @@ export function AdminShell({ user, navItems, children }: AdminShellProps) {
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
           <Badge tone="blue">{ROLE_LABELS[user.role]}</Badge>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            disabled={signingOut}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-white disabled:opacity-60"
-          >
-            <LogoutIcon className="h-4 w-4" />
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-white disabled:opacity-60"
+            >
+              <LogoutIcon className="h-4 w-4" />
+              {signingOut ? "Signing out…" : "Sign out"}
+            </button>
+          </div>
         </div>
       </div>
     </aside>

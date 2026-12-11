@@ -1,4 +1,5 @@
 import type { QueryFilter, UpdateQuery } from "mongoose";
+import { BOOKING_STATUSES } from "@/constants/booking-status";
 import { connectToDatabase } from "@/lib/mongodb";
 import { BookingModel, type Booking } from "@/models/booking.model";
 import { JourneyInventoryModel } from "@/models/journey-inventory.model";
@@ -35,6 +36,17 @@ export const bookingRepository = {
   async findByReference(reference: string) {
     await connectToDatabase();
     return BookingModel.findOne({ reference }).lean();
+  },
+
+  async findByCreationOperationId(operationId: string) {
+    await connectToDatabase();
+    return BookingModel.findOne({ creationOperationId: operationId }).lean();
+  },
+
+  /** Used to replay a booking created with the same Idempotency-Key. */
+  async findByUserIdempotencyKey(userId: string, idempotencyKey: string) {
+    await connectToDatabase();
+    return BookingModel.findOne({ userId, idempotencyKey }).lean();
   },
 
   async findByIdForUser(id: string, userId: string) {
@@ -120,9 +132,102 @@ export const bookingRepository = {
     return BookingModel.findByIdAndDelete(id).lean();
   },
 
+  /**
+   * Commits a creation only while it is still unclaimed. A recovery that
+   * claimed the operation first makes this fail, so the request can never
+   * resurrect a booking that recovery is dismantling.
+   */
+  async completeBookingCreation(id: string, update: UpdateQuery<Booking>) {
+    await connectToDatabase();
+    return BookingModel.findOneAndUpdate(
+      { _id: id, creationState: "HOLDING", status: BOOKING_STATUSES.PENDING },
+      update,
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /**
+   * Removes a booking only while its creation is still incomplete, so
+   * recovery can never delete a booking that just committed or was paid.
+   */
+  async deleteIncompleteById(id: string) {
+    await connectToDatabase();
+    return BookingModel.findOneAndDelete({
+      _id: id,
+      creationState: { $in: ["HOLDING", "RECOVERING"] },
+      status: {
+        $nin: [
+          BOOKING_STATUSES.CONFIRMED,
+          BOOKING_STATUSES.COMPLETED,
+          BOOKING_STATUSES.PAYMENT_REVIEW,
+        ],
+      },
+    }).lean();
+  },
+
+  /** Claim an interrupted creation for recovery (fences the original request). */
+  async claimIncompleteForRecovery(id: string) {
+    await connectToDatabase();
+    return BookingModel.findOneAndUpdate(
+      {
+        _id: id,
+        creationState: { $in: ["HOLDING", "RECOVERING"] },
+        status: {
+          $nin: [
+            BOOKING_STATUSES.CONFIRMED,
+            BOOKING_STATUSES.COMPLETED,
+            BOOKING_STATUSES.PAYMENT_REVIEW,
+          ],
+        },
+      },
+      { $set: { creationState: "RECOVERING" } },
+      { new: true },
+    ).lean();
+  },
+
+  /** Recovery-claimed bookings left behind by a crashed recovery run. */
+  async findStaleRecoveringBookings(cutoff: Date) {
+    await connectToDatabase();
+    return BookingModel.find({
+      creationState: "RECOVERING",
+      updatedAt: { $lte: cutoff },
+    })
+      .limit(100)
+      .lean();
+  },
+
+  /** Cleanup used by the creating request itself; never touches recovered rows. */
+  async deleteHoldingById(id: string) {
+    await connectToDatabase();
+    return BookingModel.findOneAndDelete({
+      _id: id,
+      creationState: "HOLDING",
+      status: BOOKING_STATUSES.PENDING,
+    }).lean();
+  },
+
   async findExpiredPending(now: Date = new Date()) {
     await connectToDatabase();
     return BookingModel.find({ status: "PENDING", expiresAt: { $lte: now } }).lean();
+  },
+
+  /**
+   * Atomically claims an expired booking. The expiry condition is part of the
+   * update filter, not just the preceding read, so a concurrent confirmation
+   * or a second expiry worker can never both win.
+   */
+  async claimForExpiry(id: string, now: Date = new Date()) {
+    await connectToDatabase();
+    return BookingModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: "PENDING",
+        expiresAt: { $lte: now },
+        creationState: { $nin: ["HOLDING", "RECOVERING"] },
+      },
+      { $set: { status: "EXPIRED", expiredAt: now } },
+      { new: true, runValidators: true },
+    ).lean();
   },
 
   // --- Passengers ---------------------------------------------------------
@@ -175,6 +280,11 @@ export const bookingRepository = {
     return PassengerModel.deleteMany({ _id: { $in: ids } });
   },
 
+  async deletePassengersByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return PassengerModel.deleteMany({ bookingId });
+  },
+
   // --- Journey inventory & seat holds --------------------------------------
 
   async findInventory(scheduleId: string, journeyDate: Date) {
@@ -182,14 +292,92 @@ export const bookingRepository = {
     return JourneyInventoryModel.findOne({ scheduleId, journeyDate }).lean();
   },
 
-  /** Atomically reserves inventory seats; returns false when sold out. */
-  async reserveInventorySeats(inventoryId: string, count: number): Promise<boolean> {
+  /**
+   * Atomically reserves inventory seats and records a durable hold marker.
+   *
+   * The decrement and the marker push happen in one document update, so a
+   * crash can never leave a decrement without evidence: recovery reads the
+   * marker. `operationId` is unique per booking creation, and the `$ne`
+   * guard makes a retried reserve a no-op instead of a second decrement.
+   */
+  async reserveInventorySeats(
+    inventoryId: string,
+    count: number,
+    operationId: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
     await connectToDatabase();
     const result = await JourneyInventoryModel.updateOne(
-      { _id: inventoryId, status: "OPEN", availableSeats: { $gte: count } },
-      { $inc: { availableSeats: -count } },
+      {
+        _id: inventoryId,
+        status: "OPEN",
+        availableSeats: { $gte: count },
+        "pendingHolds.operationId": { $ne: operationId },
+      },
+      {
+        $inc: { availableSeats: -count },
+        $push: {
+          pendingHolds: { operationId, count, createdAt: now },
+        },
+      },
     );
     return result.modifiedCount === 1;
+  },
+
+  /**
+   * Restores the inventory decrement of an interrupted operation exactly
+   * once: the conditional pull guarantees only the request that removes the
+   * marker increments the counter.
+   */
+  async releasePendingHold(
+    inventoryId: string,
+    operationId: string,
+  ): Promise<boolean> {
+    await connectToDatabase();
+    const marker = await JourneyInventoryModel.findOne(
+      { _id: inventoryId, "pendingHolds.operationId": operationId },
+      { "pendingHolds.$": 1 },
+    ).lean();
+    const count = marker?.pendingHolds?.[0]?.count;
+    if (!count) return false;
+
+    const result = await JourneyInventoryModel.updateOne(
+      { _id: inventoryId, "pendingHolds.operationId": operationId },
+      {
+        $inc: { availableSeats: count },
+        $pull: { pendingHolds: { operationId } },
+      },
+    );
+    return result.modifiedCount === 1;
+  },
+
+  /** Keeps the decrement but drops the marker once the booking is durable. */
+  async finalizePendingHold(inventoryId: string, operationId: string) {
+    await connectToDatabase();
+    return JourneyInventoryModel.updateOne(
+      { _id: inventoryId, "pendingHolds.operationId": operationId },
+      { $pull: { pendingHolds: { operationId } } },
+    );
+  },
+
+  /** Inventory documents that still carry holds older than `cutoff`. */
+  async findStalePendingHolds(cutoff: Date) {
+    await connectToDatabase();
+    const inventories = await JourneyInventoryModel.find(
+      { "pendingHolds.createdAt": { $lte: cutoff } },
+      { pendingHolds: 1 },
+    ).lean();
+
+    return inventories.flatMap((inventory) =>
+      (inventory.pendingHolds ?? [])
+        .filter((hold) => hold.createdAt.getTime() <= cutoff.getTime())
+        .map((hold) => ({
+          inventoryId: String(inventory._id),
+          operationId: hold.operationId,
+          count: hold.count,
+          createdAt: hold.createdAt,
+        })),
+    );
   },
 
   async releaseInventorySeats(inventoryId: string, count: number) {
@@ -198,6 +386,27 @@ export const bookingRepository = {
       { _id: inventoryId },
       { $inc: { availableSeats: count } },
     );
+  },
+
+  /**
+   * Seat-level occupancy for the public seat map. Expired HELD rows are
+   * excluded so they read as available until the sweep removes them.
+   */
+  async listActiveSeatReservations(
+    inventoryId: string,
+    now: Date = new Date(),
+  ): Promise<{ seatId: string; status: string }[]> {
+    await connectToDatabase();
+    const rows = await SeatReservationModel.find({
+      journeyInventoryId: inventoryId,
+      $or: [
+        { status: "CONFIRMED" },
+        { status: "HELD", expiresAt: { $gt: now } },
+      ],
+    })
+      .select("seatId status")
+      .lean();
+    return rows.map((row) => ({ seatId: String(row.seatId), status: row.status }));
   },
 
   async listReservedSeatIds(inventoryId: string): Promise<string[]> {
@@ -272,9 +481,31 @@ export const bookingRepository = {
     return SeatReservationModel.find({ _id: { $in: ids } }).lean();
   },
 
+  /** Includes partially inserted rows that never reached booking.seatReservationIds. */
+  async findSeatReservationsByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.find({ bookingId }).lean();
+  },
+
+  /** Finds every row of one creation operation, even after its booking is gone. */
+  async findSeatReservationsByOperationId(operationId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.find({ operationId }).lean();
+  },
+
   async deleteSeatReservationsByIds(ids: string[]) {
     await connectToDatabase();
     return SeatReservationModel.deleteMany({ _id: { $in: ids } });
+  },
+
+  /**
+   * Compensation for a partially inserted reservation batch: removes every
+   * reservation owned by the failed booking, including rows inserted before a
+   * duplicate-key error aborted an ordered insert.
+   */
+  async deleteSeatReservationsByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.deleteMany({ bookingId });
   },
 
   /**
@@ -285,6 +516,17 @@ export const bookingRepository = {
   async deleteHeldSeatReservationsByIds(ids: string[]) {
     await connectToDatabase();
     return SeatReservationModel.deleteMany({ _id: { $in: ids }, status: "HELD" });
+  },
+
+  /** HELD-only cleanup of an interrupted creation; never removes CONFIRMED rows. */
+  async deleteHeldSeatReservationsByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.deleteMany({ bookingId, status: "HELD" });
+  },
+
+  async deleteHeldSeatReservationsByOperationId(operationId: string) {
+    await connectToDatabase();
+    return SeatReservationModel.deleteMany({ operationId, status: "HELD" });
   },
 
   // --- Reference checks used before master-data deletion -------------------

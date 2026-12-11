@@ -11,7 +11,12 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export function LoginForm() {
+export interface LoginFormProps {
+  /** Validated same-origin path to return to after sign-in. */
+  nextPath?: string | null;
+}
+
+export function LoginForm({ nextPath = null }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -52,7 +57,7 @@ export function LoginForm() {
         role = undefined;
       }
 
-      router.push(getPostLoginPath(normalizeSessionRole(role)));
+      router.push(getPostLoginPath(normalizeSessionRole(role), nextPath));
       router.refresh();
     } catch {
       setError("Could not sign in. Check your connection and try again.");

@@ -11,7 +11,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ROLE_LABELS } from "@/config/roles.config";
 import { signOut } from "@/lib/auth-client";
-import { canAccessAdminDashboard, type SessionUser } from "@/lib/auth-navigation";
+import { getDashboardPath, type SessionUser } from "@/lib/auth-navigation";
 import { displayEmail, displayName } from "@/lib/user-display";
 import { cn } from "@/lib/cn";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,7 @@ import {
   MenuIcon,
   TrainIcon,
 } from "@/components/ui/icons";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { UserAvatar } from "@/components/layout/user-avatar";
 
 export interface PublicNavbarProps {
@@ -160,9 +161,26 @@ export function PublicNavbar({ user, loading }: PublicNavbarProps) {
               {link.label}
             </Link>
           ))}
+          {user ? (
+            <Link
+              href={getDashboardPath(user.role)}
+              aria-current={
+                pathname.startsWith(getDashboardPath(user.role)) ? "page" : undefined
+              }
+              className={cn(
+                "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                pathname.startsWith(getDashboardPath(user.role))
+                  ? "bg-blue-500/10 text-blue-300"
+                  : "text-slate-400 hover:bg-white/5 hover:text-white",
+              )}
+            >
+              Dashboard
+            </Link>
+          ) : null}
         </nav>
 
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           {loading ? (
             <span
               aria-hidden="true"
@@ -221,17 +239,15 @@ export function PublicNavbar({ user, loading }: PublicNavbarProps) {
                   </div>
 
                   <div className="p-2">
-                    {canAccessAdminDashboard(user.role) ? (
-                      <Link
-                        href="/admin"
-                        role="menuitem"
-                        onClick={() => setMenuOpen(false)}
-                        className={MENU_ITEM_CLASS}
-                      >
-                        <DashboardIcon className="h-4 w-4" />
-                        Dashboard
-                      </Link>
-                    ) : null}
+                    <Link
+                      href={getDashboardPath(user.role)}
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className={MENU_ITEM_CLASS}
+                    >
+                      <DashboardIcon className="h-4 w-4" />
+                      Dashboard
+                    </Link>
 
                     <button
                       type="button"
@@ -300,6 +316,17 @@ export function PublicNavbar({ user, loading }: PublicNavbarProps) {
               </Link>
             ))}
           </nav>
+
+          {!loading && user ? (
+            <Link
+              href={getDashboardPath(user.role)}
+              onClick={closeMobile}
+              className="mt-3 flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-slate-800"
+            >
+              <DashboardIcon className="h-4 w-4" />
+              Dashboard
+            </Link>
+          ) : null}
 
           {!loading && !user ? (
             <div className="mt-3 flex gap-2">

@@ -1,13 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ApiClientError, apiClient } from "@/lib/api-client";
-import type { PublicStationSummary } from "@/types/public-search.types";
-import {
-  buildPublicStationListPath,
-  buildTrainSearchPagePath,
-} from "@/components/search/search-utils";
+import { buildTrainSearchPagePath } from "@/components/search/search-utils";
+import { usePublicStations } from "@/components/stations/use-public-stations";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,60 +17,16 @@ import { Select } from "@/components/ui/select";
 export function TrainSearch() {
   const router = useRouter();
 
-  const [stations, setStations] = useState<PublicStationSummary[]>([]);
-  const [stationsLoading, setStationsLoading] = useState(true);
-  const [stationsError, setStationsError] = useState<string | null>(null);
+  const {
+    stations,
+    loading: stationsLoading,
+    error: stationsError,
+  } = usePublicStations();
 
   const [fromStationId, setFromStationId] = useState("");
   const [toStationId, setToStationId] = useState("");
   const [journeyDate, setJourneyDate] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let ignore = false;
-
-    async function loadStations() {
-      try {
-        const first = await apiClient.get<PublicStationSummary[]>(
-          buildPublicStationListPath({ page: 1, limit: 100 }),
-        );
-        const totalPages = first.meta?.totalPages ?? 1;
-        let all = first.data;
-
-        if (totalPages > 1) {
-          const rest = await Promise.all(
-            Array.from({ length: totalPages - 1 }, (_, index) =>
-              apiClient.get<PublicStationSummary[]>(
-                buildPublicStationListPath({ page: index + 2, limit: 100 }),
-              ),
-            ),
-          );
-          all = [...all, ...rest.flatMap((result) => result.data)];
-        }
-
-        if (!ignore) {
-          setStations(all);
-          setStationsError(null);
-        }
-      } catch (error) {
-        if (ignore) return;
-        setStationsError(
-          error instanceof ApiClientError
-            ? error.message
-            : error instanceof Error
-              ? error.message
-              : "Could not load stations.",
-        );
-      } finally {
-        if (!ignore) setStationsLoading(false);
-      }
-    }
-
-    void loadStations();
-    return () => {
-      ignore = true;
-    };
-  }, []);
 
   const stationOptions = stations.map((station) => ({
     value: station._id,
@@ -131,7 +83,7 @@ export function TrainSearch() {
       {formError ? <Alert variant="error">{formError}</Alert> : null}
       {stationsError ? <Alert variant="error">{stationsError}</Alert> : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Select
           label="From station"
           name="fromStationId"

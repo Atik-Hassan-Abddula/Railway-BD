@@ -98,6 +98,22 @@ describe("apiClient", () => {
     expect(init?.method).toBe("PATCH");
     expect(init?.body).toBe(JSON.stringify({ name: "Updated" }));
   });
+
+  it("passes an Idempotency-Key header with a POST", async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+    fetchMock.mockResolvedValue(jsonResponse({ success: true, data: { _id: "booking-1" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiClient.post(
+      "/api/v1/bookings",
+      { scheduleId: "schedule-1" },
+      { headers: { "Idempotency-Key": "key-12345678" } },
+    );
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toMatchObject({ "Idempotency-Key": "key-12345678" });
+  });
 });
 
 describe("getFieldErrors", () => {

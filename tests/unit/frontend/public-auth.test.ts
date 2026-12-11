@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { ROLES } from "@/config/roles.config";
 import {
   canAccessAdminDashboard,
+  getDashboardPath,
   getPostLoginPath,
   normalizeSessionRole,
+  safeNextPath,
   toSessionUser,
 } from "@/lib/auth-navigation";
 import {
@@ -48,6 +50,34 @@ describe("role-aware navigation", () => {
     ]) {
       expect(canAccessAdminDashboard(role)).toBe(true);
     }
+  });
+
+  it("routes each role to its own dashboard", () => {
+    expect(getDashboardPath(ROLES.PASSENGER)).toBe("/dashboard");
+    expect(getDashboardPath(ROLES.SUPER_ADMIN)).toBe("/admin");
+    expect(getDashboardPath(ROLES.ADMIN)).toBe("/admin");
+    expect(getDashboardPath(ROLES.STATION_MANAGER)).toBe("/admin");
+    expect(getDashboardPath(ROLES.TICKET_CHECKER)).toBe("/admin");
+    expect(getDashboardPath(null)).toBe("/login");
+  });
+
+  it("accepts only same-origin return paths", () => {
+    expect(safeNextPath("/book/abc?journeyDate=2030-01-01")).toBe(
+      "/book/abc?journeyDate=2030-01-01",
+    );
+    expect(safeNextPath("/dashboard")).toBe("/dashboard");
+    expect(safeNextPath("https://evil.example")).toBeNull();
+    expect(safeNextPath("//evil.example/path")).toBeNull();
+    expect(safeNextPath("/login?next=/dashboard")).toBeNull();
+    expect(safeNextPath("dashboard")).toBeNull();
+    expect(safeNextPath(null)).toBeNull();
+  });
+
+  it("prefers a safe return path over the role default after login", () => {
+    expect(getPostLoginPath(ROLES.PASSENGER, "/book/abc")).toBe("/book/abc");
+    expect(getPostLoginPath(ROLES.PASSENGER, "https://evil.example")).toBe("/");
+    expect(getPostLoginPath(ROLES.SUPER_ADMIN, "/book/abc")).toBe("/book/abc");
+    expect(getPostLoginPath(ROLES.SUPER_ADMIN)).toBe("/admin");
   });
 
   it("normalizes unknown roles to the passenger default", () => {

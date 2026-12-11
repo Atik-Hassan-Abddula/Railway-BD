@@ -37,6 +37,12 @@ export const coachRepository = {
     return CoachModel.findOne({ trainId, code: code.toUpperCase() }).lean();
   },
 
+  async findByIds(ids: string[]) {
+    await connectToDatabase();
+    if (ids.length === 0) return [];
+    return CoachModel.find({ _id: { $in: ids } }).lean();
+  },
+
   async listByTrain(trainId: string) {
     await connectToDatabase();
     return CoachModel.find({ trainId, isActive: true }).sort({ order: 1 }).lean();

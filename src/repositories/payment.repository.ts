@@ -32,6 +32,25 @@ export const paymentRepository = {
     return PaymentModel.findOne({ bookingId }).sort({ createdAt: -1 }).lean();
   },
 
+  /** The one captured payment a booking may have (enforced by a unique index). */
+  async findPaidByBookingId(bookingId: string) {
+    await connectToDatabase();
+    return PaymentModel.findOne({ bookingId, status: "PAID" }).lean();
+  },
+
+  /** Captured payments whose application to the booking never completed. */
+  async findUnappliedPaid(limit = 50) {
+    await connectToDatabase();
+    return PaymentModel.find({
+      status: "PAID",
+      appliedAt: null,
+      reviewRequired: { $ne: true },
+    })
+      .sort({ paidAt: 1 })
+      .limit(limit)
+      .lean();
+  },
+
   async findByValId(valId: string) {
     await connectToDatabase();
     return PaymentModel.findOne({ valId }).lean();
@@ -89,6 +108,62 @@ export const paymentRepository = {
       { _id: id, status: "PAID", appliedAt: null },
       { $set: { lastApplyError: message.slice(0, 300) } },
       { new: true },
+    ).lean();
+  },
+
+  /**
+   * Parks a captured payment for manual reconciliation. It never changes the
+   * payment status, so a PAID capture is preserved.
+   */
+  async markReviewRequired(id: string, reason: string, at: Date = new Date()) {
+    await connectToDatabase();
+    return PaymentModel.findOneAndUpdate(
+      { _id: id, status: "PAID", appliedAt: null },
+      {
+        $set: {
+          reviewRequired: true,
+          reviewReason: reason.slice(0, 300),
+          reviewedAt: at,
+        },
+      },
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  /**
+   * Preserves evidence of a validated capture that could not become the
+   * booking's PAID payment (for example a duplicate PAID record already
+   * exists). The status is intentionally left untouched.
+   */
+  async recordCaptureEvidence(
+    id: string,
+    evidence: {
+      capturedAt: Date;
+      reason: string;
+      gatewayResponse?: unknown;
+      bankTransactionId?: string;
+      cardType?: string;
+    },
+  ) {
+    await connectToDatabase();
+    return PaymentModel.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          capturedAt: evidence.capturedAt,
+          reviewRequired: true,
+          reviewReason: evidence.reason.slice(0, 300),
+          reviewedAt: evidence.capturedAt,
+          ...(evidence.gatewayResponse === undefined
+            ? {}
+            : { gatewayResponse: evidence.gatewayResponse }),
+          ...(evidence.bankTransactionId
+            ? { bankTransactionId: evidence.bankTransactionId }
+            : {}),
+          ...(evidence.cardType ? { cardType: evidence.cardType } : {}),
+        },
+      },
+      { new: true, runValidators: true },
     ).lean();
   },
 

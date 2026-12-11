@@ -4,6 +4,7 @@ import { apiSuccess, withApiHandler } from "@/lib/api-response";
 import { ForbiddenError, ServiceUnavailableError } from "@/lib/api-error";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { bookingService } from "@/services/booking.service";
+import { paymentService } from "@/services/payment.service";
 
 /**
  * Internal scheduler endpoint. Never link this from client code.
@@ -32,9 +33,13 @@ function assertAuthorized(request: NextRequest): void {
 }
 
 async function runCleanup() {
+  // Claim/expire first, then recover interrupted creations, then sweep
+  // leftovers, then reconcile captured-but-unapplied payments.
   const bookings = await bookingService.expirePendingBookings();
+  const recovery = await bookingService.recoverInterruptedBookings();
   const releasedHolds = await bookingService.cleanupExpiredHolds();
-  return { ...bookings, releasedHolds };
+  const payments = await paymentService.reconcileUnappliedPayments();
+  return { ...bookings, releasedHolds, recovery, payments };
 }
 
 // GET is supported for hosting providers whose cron jobs issue GET requests.

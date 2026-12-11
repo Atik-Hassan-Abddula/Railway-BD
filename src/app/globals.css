@@ -24,3 +24,267 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes hero-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.animate-hero-rise {
+  animation: hero-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hero-glow {
+  animation: hero-glow 8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-rise,
+  .animate-hero-glow {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Theme layer
+ *
+ * The application was built dark-first with utility classes. Rather than
+ * duplicating every component, the light theme remaps the shared dark palette
+ * here. The photographic hero is explicitly kept dark for legibility.
+ * ------------------------------------------------------------------------- */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+html[data-theme="light"] body {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+/* Toggle icons: Moon in dark mode, Sun in light mode. */
+.theme-icon-light {
+  display: none;
+}
+html[data-theme="light"] .theme-icon-light {
+  display: block;
+}
+html[data-theme="light"] .theme-icon-dark {
+  display: none;
+}
+
+/* Surfaces */
+html[data-theme="light"]
+  :is(
+    [class~="bg-slate-950"],
+    [class~="bg-slate-950/30"],
+    [class~="bg-slate-950/40"],
+    [class~="bg-slate-950/50"],
+    [class~="bg-slate-950/60"],
+    [class~="bg-slate-950/70"],
+    [class~="bg-slate-950/75"],
+    [class~="bg-slate-950/90"],
+    [class~="bg-slate-950/95"]
+  ) {
+  background-color: #f8fafc !important;
+}
+html[data-theme="light"]
+  :is(
+    [class~="bg-slate-900"],
+    [class~="bg-slate-900/40"],
+    [class~="bg-slate-900/50"],
+    [class~="bg-slate-900/60"],
+    [class~="bg-slate-900/80"]
+  ) {
+  background-color: #ffffff !important;
+}
+html[data-theme="light"] :is([class~="bg-slate-800"], [class~="bg-slate-700/30"]) {
+  background-color: #eef2f7 !important;
+}
+html[data-theme="light"] [class~="bg-white/5"] {
+  background-color: #f1f5f9 !important;
+}
+html[data-theme="light"] [class~="bg-white/10"] {
+  background-color: #e2e8f0 !important;
+}
+/* Keep overlays dark enough to separate a dialog from the page. */
+html[data-theme="light"]
+  [class~="bg-slate-950/80"][class~="backdrop-blur-sm"] {
+  background-color: rgba(2, 6, 23, 0.55) !important;
+}
+html[data-theme="light"] [class~="bg-slate-950/70"][class~="fixed"] {
+  background-color: rgba(2, 6, 23, 0.45) !important;
+}
+
+/* Text */
+html[data-theme="light"] :is([class~="text-white"], [class~="text-slate-100"]) {
+  color: #0f172a !important;
+}
+html[data-theme="light"] [class~="text-slate-200"] {
+  color: #1e293b !important;
+}
+html[data-theme="light"] [class~="text-slate-300"] {
+  color: #334155 !important;
+}
+html[data-theme="light"] [class~="text-slate-400"] {
+  color: #475569 !important;
+}
+html[data-theme="light"] :is([class~="text-slate-500"], [class~="text-slate-600"]) {
+  color: #64748b !important;
+}
+html[data-theme="light"]
+  :is(
+    [class~="text-blue-100"],
+    [class~="text-blue-200"],
+    [class~="text-blue-300"],
+    [class~="text-blue-400"],
+    [class~="text-blue-500"]
+  ) {
+  color: #1d4ed8 !important;
+}
+html[data-theme="light"]
+  :is([class~="text-emerald-200"], [class~="text-emerald-300"]) {
+  color: #047857 !important;
+}
+html[data-theme="light"]
+  :is(
+    [class~="text-amber-200"],
+    [class~="text-amber-200/70"],
+    [class~="text-amber-300"],
+    [class~="text-amber-300/80"]
+  ) {
+  color: #b45309 !important;
+}
+html[data-theme="light"]
+  :is([class~="text-red-200"], [class~="text-red-300"], [class~="text-red-400"]) {
+  color: #b91c1c !important;
+}
+/* White text on filled action colours must stay white. */
+html[data-theme="light"]
+  :is(
+    [class~="bg-blue-600"],
+    [class~="bg-blue-500"],
+    [class~="bg-red-600"],
+    [class~="bg-emerald-500"]
+  )[class~="text-white"] {
+  color: #ffffff !important;
+}
+
+/* Borders, rings and dividers */
+html[data-theme="light"]
+  :is(
+    [class~="border-white/5"],
+    [class~="border-white/10"],
+    [class~="border-white/15"],
+    [class~="border-white/20"],
+    [class~="border-slate-600/40"]
+  ) {
+  border-color: #dbe3ec !important;
+}
+html[data-theme="light"] :is([class~="ring-white/5"], [class~="ring-white/10"]) {
+  --tw-ring-color: #dbe3ec !important;
+}
+html[data-theme="light"] [class~="divide-white/5"] > :not(:last-child) {
+  border-color: #e2e8f0 !important;
+}
+
+/* Hover states (exact tokens so "hover:" utilities are not applied eagerly) */
+html[data-theme="light"] [class~="hover:bg-white/5"]:hover {
+  background-color: #f1f5f9 !important;
+}
+html[data-theme="light"] [class~="hover:bg-slate-700"]:hover {
+  background-color: #e2e8f0 !important;
+}
+html[data-theme="light"] [class~="hover:bg-slate-800"]:hover {
+  background-color: #eef2f7 !important;
+}
+html[data-theme="light"] [class~="hover:bg-slate-900"]:hover {
+  background-color: #f8fafc !important;
+}
+html[data-theme="light"] [class~="hover:text-white"]:hover,
+html[data-theme="light"] [class~="hover:text-slate-100"]:hover {
+  color: #0f172a !important;
+}
+html[data-theme="light"] [class~="hover:text-slate-300"]:hover {
+  color: #334155 !important;
+}
+html[data-theme="light"] [class~="hover:border-white/20"]:hover {
+  border-color: #cbd5e1 !important;
+}
+html[data-theme="light"]
+  :is([class~="hover:text-red-200"], [class~="hover:text-red-300"]):hover {
+  color: #b91c1c !important;
+}
+html[data-theme="light"]
+  :is([class~="hover:text-blue-200"], [class~="hover:text-blue-300"]):hover {
+  color: #1d4ed8 !important;
+}
+html[data-theme="light"] .group:hover [class~="group-hover:text-blue-300"] {
+  color: #1d4ed8 !important;
+}
+
+/* The hero stays a dark photographic surface in both themes. */
+html[data-theme="light"] .hero-dark :is([class~="text-white"], [class~="text-slate-100"]) {
+  color: #ffffff !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-slate-200"] {
+  color: #e2e8f0 !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-slate-300"] {
+  color: #cbd5e1 !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-slate-400"] {
+  color: #94a3b8 !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-slate-500"] {
+  color: #64748b !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-blue-300"] {
+  color: #93c5fd !important;
+}
+html[data-theme="light"] .hero-dark [class~="text-emerald-300"] {
+  color: #6ee7b7 !important;
+}
+html[data-theme="light"]
+  .hero-dark
+  :is([class~="bg-slate-950/60"], [class~="bg-slate-950/75"], [class~="bg-slate-950/80"]) {
+  background-color: rgba(2, 6, 23, 0.78) !important;
+}
+html[data-theme="light"] .hero-dark [class~="bg-slate-900/60"] {
+  background-color: rgba(15, 23, 42, 0.62) !important;
+}
+html[data-theme="light"] .hero-dark [class~="bg-slate-800"] {
+  background-color: #1e293b !important;
+}
+html[data-theme="light"]
+  .hero-dark
+  :is([class~="border-white/10"], [class~="border-white/15"]) {
+  border-color: rgba(255, 255, 255, 0.15) !important;
+}
+html[data-theme="light"] .hero-dark [class~="ring-white/5"] {
+  --tw-ring-color: rgba(255, 255, 255, 0.05) !important;
+}
+
+/* The All Trains section owns its light gradient instead of inheriting the
+   dark gradient utility stops. */
+html[data-theme="light"] .home-all-trains {
+  background: linear-gradient(to bottom, #ffffff, #f8fafc) !important;
+}

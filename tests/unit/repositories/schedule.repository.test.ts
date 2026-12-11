@@ -78,6 +78,49 @@ describe("scheduleRepository.findOverlapping", () => {
   });
 });
 
+describe("scheduleRepository.listPublicBoard", () => {
+  function boardParams(
+    overrides: Partial<Parameters<typeof scheduleRepository.listPublicBoard>[0]> = {},
+  ): Parameters<typeof scheduleRepository.listPublicBoard>[0] {
+    return {
+      page: 1,
+      limit: 6,
+      dayStart: DAY_START,
+      dayEnd: DAY_END,
+      now: new Date("2029-12-31T00:00:00Z"),
+      ...overrides,
+    };
+  }
+
+  it("uses the Dhaka day window for a normal board", async () => {
+    await scheduleRepository.listPublicBoard(boardParams());
+
+    const [filter] = findMock.mock.calls[0];
+    expect(filter).toEqual({
+      status: { $ne: "CANCELLED" },
+      isActive: { $ne: false },
+      departureAt: { $gte: DAY_START, $lt: DAY_END },
+    });
+    expect(chain.sort).toHaveBeenCalledWith({ departureAt: 1 });
+    expect(chain.limit).toHaveBeenCalledWith(6);
+  });
+
+  it("has no upper bound when dayEnd is null (next available)", async () => {
+    await scheduleRepository.listPublicBoard(boardParams({ dayEnd: null }));
+
+    const [filter] = findMock.mock.calls[0];
+    expect(filter.departureAt).toEqual({ $gte: DAY_START });
+  });
+
+  it("never searches departures before now", async () => {
+    const now = new Date("2030-01-01T12:00:00Z");
+    await scheduleRepository.listPublicBoard(boardParams({ dayEnd: null, now }));
+
+    const [filter] = findMock.mock.calls[0];
+    expect(filter.departureAt).toEqual({ $gte: now });
+  });
+});
+
 describe("scheduleRepository.listPublic", () => {
   function params(
     overrides: Partial<Parameters<typeof scheduleRepository.listPublic>[0]> = {},

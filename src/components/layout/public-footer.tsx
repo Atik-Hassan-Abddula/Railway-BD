@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { canAccessAdminDashboard, type SessionUser } from "@/lib/auth-navigation";
+import { getDashboardPath, type SessionUser } from "@/lib/auth-navigation";
 import { TrainIcon } from "@/components/ui/icons";
 
 export interface PublicFooterProps {
@@ -54,9 +54,9 @@ export function PublicFooter({ user, loading }: PublicFooterProps) {
                 </li>
               </>
             ) : null}
-            {!loading && user && canAccessAdminDashboard(user.role) ? (
+            {!loading && user ? (
               <li>
-                <Link href="/admin" className={LINK_CLASS}>
+                <Link href={getDashboardPath(user.role)} className={LINK_CLASS}>
                   Dashboard
                 </Link>
               </li>

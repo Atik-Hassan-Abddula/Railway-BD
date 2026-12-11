@@ -32,6 +32,46 @@ function sanitizeApplyError(reason: string): string {
   return reason.replace(/[\r\n]+/g, " ").slice(0, 300);
 }
 
+/**
+ * Parks a PAID payment only once retrying is pointless (permanent failure or
+ * three attempts). Transient failures stay unapplied for reconciliation.
+ */
+async function markReviewWhenUnrecoverable(
+  paymentId: string,
+  reason: string | undefined,
+  bookingId?: string,
+): Promise<boolean> {
+  const current = await paymentRepository.findById(paymentId).catch(() => null);
+  const attempts = current?.applyAttempts ?? 0;
+  if (!isPermanentApplyFailure(reason) && attempts < 3) return false;
+
+  await paymentRepository
+    .markReviewRequired(paymentId, reason ?? "Captured payment could not be applied")
+    .catch(() => undefined);
+  if (bookingId) {
+    await bookingRepository
+      .transitionStatus(
+        bookingId,
+        [BOOKING_STATUSES.PENDING, BOOKING_STATUSES.EXPIRED],
+        { $set: { status: BOOKING_STATUSES.PAYMENT_REVIEW } },
+      )
+      .catch(() => undefined);
+  }
+  return true;
+}
+
+/** Failures that a retry cannot fix: the booking is gone, final or oversold. */
+function isPermanentApplyFailure(reason?: string): boolean {
+  const value = (reason ?? "").toLowerCase();
+  return (
+    value.includes("expired") ||
+    value.includes("cancelled") ||
+    value.includes("not found") ||
+    value.includes("no seat reservations") ||
+    value.includes("booking is ")
+  );
+}
+
 function isDuplicateKeyError(
   error: unknown,
 ): error is { code: number; keyPattern?: Record<string, unknown>; keyValue?: Record<string, unknown> } {
@@ -110,8 +150,35 @@ export const paymentService = {
     const booking = await bookingRepository.findByIdForUser(input.bookingId, user.id);
     if (!booking) throw new NotFoundError("Booking");
 
+    // A PAID payment may exist while booking.paymentStatus is still PENDING
+    // (captured but not applied). Never open a second gateway session then.
+    const paidPayment = await paymentRepository.findPaidByBookingId(String(booking._id));
+    if (paidPayment) {
+      const application = await paymentService
+        .applyPayment(String(paidPayment._id))
+        .catch(() => null);
+      if (!application) {
+        throw new ConflictError(
+          "A payment was already captured for this booking but could not be reconciled. It is under manual review; do not pay again.",
+        );
+      }
+      if (application.status === "NOT_APPLIED") {
+        await paymentRepository.markReviewRequired(
+          String(paidPayment._id),
+          application.reason ?? "Captured payment could not be applied",
+        );
+        throw new ConflictError(
+          "A payment was already captured for this booking but could not be applied. It is under manual review; do not pay again.",
+        );
+      }
+      throw new ConflictError("This booking is already paid");
+    }
+
     if (booking.paymentStatus === "PAID") {
       throw new ConflictError("This booking is already paid");
+    }
+    if (booking.creationState === "HOLDING") {
+      throw new ConflictError("This booking is still being created; please retry shortly");
     }
     if (booking.status !== BOOKING_STATUSES.PENDING) {
       throw new BadRequestError("This booking is not awaiting payment");
@@ -195,6 +262,11 @@ export const paymentService = {
       // and seat confirmation. Retry the idempotent application step.
       const application = await paymentService.applyPayment(String(payment._id));
       if (application.status === "NOT_APPLIED") {
+        await markReviewWhenUnrecoverable(
+          String(payment._id),
+          application.reason,
+          application.bookingId,
+        );
         logger.warn("PAID payment could not be applied yet", {
           paymentId: String(payment._id),
           reason: application.reason,
@@ -216,41 +288,40 @@ export const paymentService = {
       throw new ConflictError("This SSLCommerz validation id has already been used");
     }
 
-    const booking = await bookingRepository.findById(String(payment.bookingId));
-    if (!booking) throw new NotFoundError("Booking");
-
-    if (
-      booking.status === BOOKING_STATUSES.CANCELLED ||
-      booking.status === BOOKING_STATUSES.EXPIRED
-    ) {
-      throw new ConflictError("This booking is no longer payable");
-    }
-    if (booking.status !== BOOKING_STATUSES.PENDING) {
-      throw new ConflictError("This booking is not awaiting payment");
-    }
-    if (booking.paymentStatus === "PAID") {
-      throw new ConflictError("This booking has already been paid");
-    }
-    if (isExpired(booking.expiresAt)) {
-      throw new ConflictError("The seat hold for this booking has expired");
-    }
-
-    const reservationIds = booking.seatReservationIds.map(String);
-    if (reservationIds.length === 0) {
-      throw new ConflictError("This booking has no seat hold");
-    }
-    const reservations = await bookingRepository.findSeatReservationsByIds(reservationIds);
     const now = new Date();
-    const holdsValid =
-      reservations.length === reservationIds.length &&
-      reservations.every(
-        (reservation) =>
-          reservation.status === "HELD" &&
-          reservation.expiresAt &&
-          reservation.expiresAt.getTime() > now.getTime(),
-      );
-    if (!holdsValid) {
-      throw new ConflictError("The seat hold for this booking is no longer valid");
+    const booking = await bookingRepository.findById(String(payment.bookingId));
+
+    // Only attempt to confirm when the booking and its holds are genuinely
+    // still confirmable. Everything else is a captured payment that must be
+    // preserved for review instead of being rejected and forgotten.
+    let canConfirmNow = false;
+    if (booking) {
+      if (
+        booking.status === BOOKING_STATUSES.CONFIRMED ||
+        booking.status === BOOKING_STATUSES.COMPLETED
+      ) {
+        canConfirmNow = true;
+      } else if (
+        booking.status === BOOKING_STATUSES.PENDING &&
+        booking.creationState !== "HOLDING" &&
+        booking.paymentStatus !== "PAID" &&
+        !isExpired(booking.expiresAt, now)
+      ) {
+        const reservationIds = booking.seatReservationIds.map(String);
+        const reservations =
+          reservationIds.length > 0
+            ? await bookingRepository.findSeatReservationsByIds(reservationIds)
+            : [];
+        canConfirmNow =
+          reservationIds.length > 0 &&
+          reservations.length === reservationIds.length &&
+          reservations.every(
+            (reservation) =>
+              reservation.status === "HELD" &&
+              reservation.expiresAt &&
+              reservation.expiresAt.getTime() > now.getTime(),
+          );
+      }
     }
 
     // Claim the payment exactly once. The unique index on valId is the final
@@ -264,23 +335,78 @@ export const paymentService = {
           cardType: payload.card_type ?? validation.card_type,
           gatewayResponse: validation,
           paidAt: now,
+          capturedAt: now,
         },
       })
-      .catch((error: unknown) => {
-        if (isDuplicateKeyError(error)) mapDuplicatePaymentError(error);
+      .catch(async (error: unknown): Promise<never> => {
+        if (isDuplicateKeyError(error)) {
+          // The capture is real but cannot become this booking's PAID
+          // payment (another one exists, or valId was consumed). Preserve the
+          // evidence without touching the existing PAID record.
+          await paymentRepository
+            .recordCaptureEvidence(String(payment._id), {
+              capturedAt: now,
+              reason: "Captured payment conflicts with an existing PAID record",
+              gatewayResponse: validation,
+              bankTransactionId: payload.bank_tran_id ?? validation.bank_tran_id,
+              cardType: payload.card_type ?? validation.card_type,
+            })
+            .catch(() => undefined);
+          mapDuplicatePaymentError(error);
+        }
         throw error;
       });
 
     if (!paidPayment) {
       const current = await paymentRepository.findById(String(payment._id));
-      if (current?.status === "PAID") return current;
+      if (current?.status === "PAID") {
+        const application = await paymentService.applyPayment(String(current._id));
+        if (application.status === "NOT_APPLIED") {
+          await paymentRepository
+            .markReviewRequired(
+              String(current._id),
+              application.reason ?? "PAID payment could not be applied",
+            )
+            .catch(() => undefined);
+        }
+        return current;
+      }
       throw new ConflictError("Payment could not be completed in its current state");
     }
 
+    if (!canConfirmNow) {
+      const reason = booking
+        ? `Booking is ${booking.status} and can no longer be confirmed automatically`
+        : "Booking not found";
+      await paymentRepository
+        .markReviewRequired(String(payment._id), reason)
+        .catch(() => undefined);
+      if (booking) {
+        await bookingRepository
+          .transitionStatus(
+            String(booking._id),
+            [BOOKING_STATUSES.PENDING, BOOKING_STATUSES.EXPIRED],
+            { $set: { status: BOOKING_STATUSES.PAYMENT_REVIEW } },
+          )
+          .catch(() => undefined);
+      }
+      logger.warn("Captured payment parked for manual review", {
+        paymentId: String(payment._id),
+        bookingId: String(payment.bookingId),
+        reason,
+      });
+      return (await paymentRepository.findById(String(payment._id))) ?? paidPayment;
+    }
+
     // Apply the payment to the booking and seats. Failures leave the payment
-    // PAID but unapplied so later callbacks or the IPN can retry it.
+    // PAID but unapplied so later callbacks, the IPN or reconciliation retry.
     const application = await paymentService.applyPayment(String(payment._id));
     if (application.status === "NOT_APPLIED") {
+      await markReviewWhenUnrecoverable(
+        String(payment._id),
+        application.reason,
+        application.bookingId,
+      );
       logger.warn("Payment recorded as PAID but not applied yet", {
         paymentId: String(payment._id),
         bookingId: application.bookingId,
@@ -327,6 +453,17 @@ export const paymentService = {
       const reason = "Booking not found";
       await paymentRepository.recordApplyError(paymentId, reason);
       return { status: "NOT_APPLIED", paymentId, reason };
+    }
+
+    if (booking.creationState === "HOLDING") {
+      const reason = "Booking creation is still in progress";
+      await paymentRepository.recordApplyError(paymentId, reason);
+      return {
+        status: "NOT_APPLIED",
+        paymentId,
+        bookingId: String(booking._id),
+        reason,
+      };
     }
 
     if (
@@ -446,6 +583,52 @@ export const paymentService = {
       paymentId,
       bookingId: String(confirmedBooking._id),
     };
+  },
+
+  /**
+   * Durable reconciliation for captured payments that were never applied.
+   * Retries the idempotent application, then parks permanently stuck records
+   * for manual review instead of leaving them invisible.
+   */
+  async reconcileUnappliedPayments(limit = 50) {
+    const payments = await paymentRepository.findUnappliedPaid(limit);
+    let applied = 0;
+    let review = 0;
+    let deferred = 0;
+
+    for (const payment of payments) {
+      const result = await paymentService.applyPayment(String(payment._id));
+
+      if (result.status === "APPLIED" || result.status === "ALREADY_APPLIED") {
+        applied += 1;
+        continue;
+      }
+
+      const attempts = (payment.applyAttempts ?? 0) + 1;
+      if (!isPermanentApplyFailure(result.reason) && attempts < 3) {
+        deferred += 1;
+        continue;
+      }
+
+      await paymentRepository
+        .markReviewRequired(
+          String(payment._id),
+          result.reason ?? "Captured payment could not be applied",
+        )
+        .catch(() => undefined);
+      if (result.bookingId) {
+        await bookingRepository
+          .transitionStatus(
+            result.bookingId,
+            [BOOKING_STATUSES.PENDING, BOOKING_STATUSES.EXPIRED],
+            { $set: { status: BOOKING_STATUSES.PAYMENT_REVIEW } },
+          )
+          .catch(() => undefined);
+      }
+      review += 1;
+    }
+
+    return { processed: payments.length, applied, review, deferred };
   },
 
   /** IPN is the authoritative server-to-server notification. */

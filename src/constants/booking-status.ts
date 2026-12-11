@@ -5,6 +5,12 @@ export const BOOKING_STATUSES = {
   EXPIRED: "EXPIRED",
   COMPLETED: "COMPLETED",
   REFUNDED: "REFUNDED",
+  /**
+   * A captured payment could not be applied (typically because the hold
+   * expired first). The booking is parked here for manual reconciliation and
+   * its seats must not be released automatically.
+   */
+  PAYMENT_REVIEW: "PAYMENT_REVIEW",
 } as const;
 
 export type BookingStatus = (typeof BOOKING_STATUSES)[keyof typeof BOOKING_STATUSES];

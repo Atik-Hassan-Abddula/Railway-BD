@@ -9,6 +9,7 @@ import {
   bookingListQuerySchema,
   cancelBookingSchema,
   createBookingSchema,
+  idempotencyKeySchema,
 } from "@/validations/booking.schema";
 
 export const GET = withApiHandler(async (request: NextRequest) => {
@@ -16,7 +17,10 @@ export const GET = withApiHandler(async (request: NextRequest) => {
   const id = request.nextUrl.searchParams.get("id");
 
   if (id) {
-    return apiSuccess(await bookingService.getById(user, objectIdSchema.parse(id)));
+    const details = request.nextUrl.searchParams.get("details") === "true";
+    return apiSuccess(
+      await bookingService.getById(user, objectIdSchema.parse(id), { details }),
+    );
   }
 
   const query = parseQuery(request, bookingListQuerySchema);
@@ -27,7 +31,12 @@ export const GET = withApiHandler(async (request: NextRequest) => {
 export const POST = withApiHandler(async (request: NextRequest) => {
   const user = await requirePermission(PERMISSIONS.BOOKING_CREATE);
   const input = await parseJsonBody(request, createBookingSchema);
-  return apiCreated(await bookingService.create(user, input));
+  // Optional, validated Idempotency-Key so retries cannot create two holds.
+  const idempotencyKeyHeader = request.headers.get("idempotency-key");
+  const idempotencyKey = idempotencyKeyHeader
+    ? idempotencyKeySchema.parse(idempotencyKeyHeader)
+    : undefined;
+  return apiCreated(await bookingService.create(user, input, { idempotencyKey }));
 });
 
 export const PATCH = withApiHandler(async (request: NextRequest) => {

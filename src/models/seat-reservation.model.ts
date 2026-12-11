@@ -17,6 +17,8 @@ const seatReservationSchema = new Schema(
     seatId: { type: Schema.Types.ObjectId, ref: "Seat", required: true },
     bookingId: { type: Schema.Types.ObjectId, ref: "Booking" },
     passengerId: { type: Schema.Types.ObjectId, ref: "Passenger" },
+    /** Creation operation, so recovery can find partially inserted rows. */
+    operationId: { type: String, trim: true },
     status: {
       type: String,
       enum: ["HELD", "CONFIRMED", "RELEASED", "EXPIRED"],
@@ -29,6 +31,7 @@ const seatReservationSchema = new Schema(
 
 seatReservationSchema.index({ journeyInventoryId: 1, seatId: 1 }, { unique: true });
 seatReservationSchema.index({ bookingId: 1 });
+seatReservationSchema.index({ operationId: 1, status: 1 });
 // Expired holds are cleaned explicitly (see booking.service.ts) so inventory
 // can be restored. A TTL index would silently delete rows without adjusting
 // JourneyInventory.availableSeats.

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getPostLoginPath } from "@/lib/auth-navigation";
+import { getPostLoginPath, safeNextPath } from "@/lib/auth-navigation";
 import { getCurrentUser } from "@/lib/session";
 import { PublicShell } from "@/components/layout/public-shell";
 import { LoginForm } from "@/components/auth/login-form";
@@ -16,9 +16,15 @@ const HIGHLIGHTS = [
   "Secure email and password authentication",
 ];
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const params = await searchParams;
+  const nextPath = safeNextPath(params.next);
   const user = await getCurrentUser();
-  if (user) redirect(getPostLoginPath(user.role));
+  if (user) redirect(getPostLoginPath(user.role, nextPath));
 
   return (
     <PublicShell footer={false}>
@@ -47,7 +53,7 @@ export default async function LoginPage() {
 
           <section className="mx-auto w-full max-w-md">
             <div className="rounded-2xl border border-white/10 bg-slate-900/80 p-6 shadow-xl sm:p-8">
-              <LoginForm />
+              <LoginForm nextPath={nextPath} />
             </div>
           </section>
         </div>

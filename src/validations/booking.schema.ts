@@ -17,6 +17,11 @@ export const createBookingSchema = z
     journeyDate: dateKeySchema,
     fromStationId: objectIdSchema,
     toStationId: objectIdSchema,
+    /**
+     * Optional explicit seat selection, one per passenger. When omitted the
+     * service keeps the existing automatic allocation for internal callers.
+     */
+    selectedSeatIds: z.array(objectIdSchema).min(1).max(6).optional(),
     passengers: z.array(bookingPassengerSchema).min(1).max(6),
     contactName: z.string().trim().min(2).max(100),
     contactPhone: phoneSchema,
@@ -25,7 +30,31 @@ export const createBookingSchema = z
   .refine((data) => data.fromStationId !== data.toStationId, {
     message: "Boarding and destination stations must differ",
     path: ["toStationId"],
-  });
+  })
+  .refine(
+    (data) =>
+      !data.selectedSeatIds || data.selectedSeatIds.length === data.passengers.length,
+    {
+      message: "Select exactly one seat per passenger",
+      path: ["selectedSeatIds"],
+    },
+  )
+  .refine(
+    (data) =>
+      !data.selectedSeatIds ||
+      new Set(data.selectedSeatIds).size === data.selectedSeatIds.length,
+    {
+      message: "Selected seats must be unique",
+      path: ["selectedSeatIds"],
+    },
+  );
+
+export const idempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8, "Idempotency key must be at least 8 characters")
+  .max(128)
+  .regex(/^[A-Za-z0-9._:-]+$/, "Invalid idempotency key");
 
 export const bookingListQuerySchema = paginationSchema.extend({
   status: z.enum(BOOKING_STATUS_VALUES).optional(),

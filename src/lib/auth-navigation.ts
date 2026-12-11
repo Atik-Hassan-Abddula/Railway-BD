@@ -28,10 +28,41 @@ export function toSessionUser(
 }
 
 /**
- * Landing page after authentication. Only the admin workspace exists as a
- * dashboard today, and passengers are not admitted to it.
+ * Only same-origin absolute paths are accepted as a post-login destination.
+ * Protocol-relative (`//evil`), external and auth-loop URLs are rejected.
  */
-export function getPostLoginPath(role: Role | null | undefined): string {
+export function safeNextPath(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const candidate = value.trim();
+  if (!candidate.startsWith("/") || candidate.startsWith("//")) return null;
+  if (/^\/(login|register)(\/|$|\?)/.test(candidate)) return null;
+
+  try {
+    const url = new URL(candidate, "http://railway.local");
+    if (url.origin !== "http://railway.local") return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Dashboard destination for a role (display/navigation only). */
+export function getDashboardPath(role: Role | null | undefined): string {
+  if (role === ROLES.PASSENGER) return "/dashboard";
+  if (role) return "/admin";
+  return "/login";
+}
+
+/**
+ * Landing page after authentication. A validated `next` path wins so a
+ * passenger returns to the booking flow they started.
+ */
+export function getPostLoginPath(
+  role: Role | null | undefined,
+  nextPath?: string | null,
+): string {
+  const safe = safeNextPath(nextPath);
+  if (safe) return safe;
   if (!role || role === ROLES.PASSENGER) return "/";
   return "/admin";
 }

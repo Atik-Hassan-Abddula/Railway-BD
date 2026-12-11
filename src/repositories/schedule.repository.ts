@@ -96,6 +96,55 @@ export const scheduleRepository = {
   },
 
   /**
+   * Public all-trains board. Unlike `listPublic` it does not require a station
+   * pair: `routeIds`/`trainIds` are optional filters, and an explicitly empty
+   * array means "no matches".
+   */
+  async listPublicBoard(params: {
+    page: number;
+    limit: number;
+    routeIds?: string[];
+    trainIds?: string[];
+    dayStart: Date;
+    /** `null` means "all later dates" (next-available fallback). */
+    dayEnd: Date | null;
+    now?: Date;
+  }) {
+    await connectToDatabase();
+    if (params.routeIds?.length === 0 || params.trainIds?.length === 0) {
+      return emptyPaginatedResult<PublicScheduleRow>(params.page, params.limit);
+    }
+
+    const now = params.now ?? new Date();
+    const notBefore = params.dayStart.getTime() > now.getTime() ? params.dayStart : now;
+    const filter: QueryFilter<Schedule> = {
+      status: { $ne: "CANCELLED" },
+      isActive: { $ne: false },
+      departureAt: params.dayEnd
+        ? { $gte: notBefore, $lt: params.dayEnd }
+        : { $gte: notBefore },
+    };
+    if (params.routeIds) filter.routeId = { $in: params.routeIds };
+    if (params.trainIds) filter.trainId = { $in: params.trainIds };
+
+    const [items, total] = await Promise.all([
+      ScheduleModel.find(filter)
+        .sort({ departureAt: 1 })
+        .skip(getSkip(params.page, params.limit))
+        .limit(params.limit)
+        .lean(),
+      ScheduleModel.countDocuments(filter),
+    ]);
+
+    return buildPaginatedResult<PublicScheduleRow>(
+      items as PublicScheduleRow[],
+      total,
+      params.page,
+      params.limit,
+    );
+  },
+
+  /**
    * Schedules of the same train whose [departureAt, arrivalAt) window
    * overlaps the given one. Cancelled or explicitly inactive schedules do not
    * block a slot; the edited schedule itself is excluded on updates.

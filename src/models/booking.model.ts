@@ -8,6 +8,26 @@ const bookingSchema = new Schema(
     reference: { type: String, required: true, unique: true, trim: true },
     /** Better Auth user id (the auth database is separate from app models). */
     userId: { type: String, required: true, index: true },
+    /** Optional client-supplied key that makes booking creation idempotent. */
+    idempotencyKey: { type: String, trim: true },
+    /** SHA-256 of the canonical request; guards reuse of the key. */
+    idempotencyFingerprint: { type: String, trim: true },
+    /**
+     * Operation id of the inventory hold backing this booking. The hold
+     * marker on JourneyInventory is the durable record used to recover an
+     * interrupted creation (crash between decrement and reservation insert).
+     */
+    creationOperationId: { type: String, trim: true },
+    /**
+     * HOLDING until passengers, reservations and their ids are all durable;
+     * RECOVERING while a stale creation is being dismantled; COMPLETE after
+     * commit. Missing on legacy bookings and treated as complete.
+     */
+    creationState: {
+      type: String,
+      enum: ["HOLDING", "RECOVERING", "COMPLETE"],
+      default: "COMPLETE",
+    },
     scheduleId: { type: Schema.Types.ObjectId, ref: "Schedule", required: true },
     journeyDate: { type: Date, required: true },
     fromStationId: { type: Schema.Types.ObjectId, ref: "Station", required: true },
@@ -22,6 +42,7 @@ const bookingSchema = new Schema(
     paymentStatus: { type: String, enum: PAYMENT_STATUS_VALUES, default: "PENDING" },
     expiresAt: { type: Date },
     confirmedAt: { type: Date },
+    expiredAt: { type: Date },
     cancelledAt: { type: Date },
     cancellationReason: { type: String, trim: true },
   },
@@ -31,6 +52,22 @@ const bookingSchema = new Schema(
 bookingSchema.index({ userId: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, expiresAt: 1 });
 bookingSchema.index({ scheduleId: 1, journeyDate: 1 });
+// Recovery looks up the booking created by an interrupted operation.
+bookingSchema.index(
+  { creationOperationId: 1 },
+  { partialFilterExpression: { creationOperationId: { $type: "string" } } },
+);
+bookingSchema.index({ status: 1, creationState: 1, createdAt: 1 });
+// A user can only reuse an idempotency key for the same booking. The partial
+// filter keeps every booking without a key out of the index.
+bookingSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+    name: "booking_user_idempotency_unique",
+  },
+);
 
 export type Booking = InferSchemaType<typeof bookingSchema>;
 

@@ -35,6 +35,12 @@ export const routeRepository = {
     return RouteModel.findById(id).lean();
   },
 
+  async findByIds(ids: string[]) {
+    await connectToDatabase();
+    if (ids.length === 0) return [];
+    return RouteModel.find({ _id: { $in: ids } }).lean();
+  },
+
   /** Active routes containing both stations (order is checked by the service). */
   async findByStationPair(fromStationId: string, toStationId: string) {
     await connectToDatabase();

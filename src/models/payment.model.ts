@@ -22,6 +22,15 @@ const paymentSchema = new Schema(
     applyAttempts: { type: Number, min: 0, default: 0 },
     /** Sanitized description of the last failed application attempt. */
     lastApplyError: { type: String, trim: true, maxlength: 300 },
+    /**
+     * Set when a validated capture cannot be applied automatically. The
+     * payment stays PAID; a human must refund or fulfil it.
+     */
+    reviewRequired: { type: Boolean, default: false },
+    reviewReason: { type: String, trim: true, maxlength: 300 },
+    reviewedAt: { type: Date },
+    /** Evidence that the gateway validated this capture (even if a duplicate PAID blocked it). */
+    capturedAt: { type: Date },
     refundedAmount: { type: Number, min: 0, default: 0 },
   },
   { timestamps: true, collection: "payments" },
@@ -32,6 +41,7 @@ paymentSchema.index({ userId: 1, createdAt: -1 });
 paymentSchema.index({ status: 1 });
 // Supports finding PAID payments that still need to be applied to a booking.
 paymentSchema.index({ status: 1, appliedAt: 1 });
+paymentSchema.index({ status: 1, appliedAt: 1, reviewRequired: 1 });
 // At most one PAID payment per booking, enforced by MongoDB even under
 // concurrent callbacks. Non-PAID attempts are not constrained.
 paymentSchema.index(

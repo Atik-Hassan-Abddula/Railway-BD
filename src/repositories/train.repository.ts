@@ -42,6 +42,18 @@ export const trainRepository = {
     return TrainModel.findOne({ code: code.toUpperCase() }).lean();
   },
 
+  /** IDs of trains whose name or code matches a public search term. */
+  async findIdsBySearch(search: string) {
+    await connectToDatabase();
+    const regex = searchFilter(search);
+    if (!regex) return [];
+    const trains = await TrainModel.find({ $or: [{ name: regex }, { code: regex }] })
+      .select("_id")
+      .limit(500)
+      .lean();
+    return trains.map((train) => String(train._id));
+  },
+
   /** IDs of trains eligible for public service (inactive trains excluded). */
   async findActiveIds() {
     await connectToDatabase();

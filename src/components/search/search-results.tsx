@@ -17,6 +17,7 @@ import {
   formatFare,
   parsePublicSearchQuery,
 } from "@/components/search/search-utils";
+import { buildBookingPagePath } from "@/components/trains/train-board-utils";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -236,9 +237,16 @@ export function SearchResults() {
                     {availabilityDetail(result.availability)}
                   </span>
                 </div>
-                <span className="text-xs text-slate-500">
-                  Online booking is not available yet
-                </span>
+                <Link
+                  href={buildBookingPagePath(result.scheduleId, {
+                    journeyDate: result.journeyDate,
+                    fromStationId: result.from.station._id,
+                    toStationId: result.to.station._id,
+                  })}
+                  className="inline-flex h-8 items-center rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  Book ticket
+                </Link>
               </div>
             </article>
           ))}

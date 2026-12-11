@@ -22,6 +22,11 @@ const {
   incrementAttemptsMock,
   markAppliedMock,
   recordErrorMock,
+  findPaidByBookingMock,
+  markReviewMock,
+  captureEvidenceMock,
+  findUnappliedPaidMock,
+  transitionBookingMock,
 } = vi.hoisted(() => ({
   bookingFindByIdMock: vi.fn(),
   bookingFindByIdForUserMock: vi.fn(),
@@ -44,6 +49,11 @@ const {
   incrementAttemptsMock: vi.fn(),
   markAppliedMock: vi.fn(),
   recordErrorMock: vi.fn(),
+  findPaidByBookingMock: vi.fn(),
+  markReviewMock: vi.fn(),
+  captureEvidenceMock: vi.fn(),
+  findUnappliedPaidMock: vi.fn(),
+  transitionBookingMock: vi.fn(),
 }));
 
 vi.mock("@/config/env", () => ({ getAppBaseUrl: appBaseUrlMock }));
@@ -59,6 +69,7 @@ vi.mock("@/repositories/booking.repository", () => ({
     findSeatReservationsByIds: reservationsMock,
     confirmIfPending: confirmIfPendingMock,
     confirmSeatReservations: confirmSeatsMock,
+    transitionStatus: transitionBookingMock,
   },
 }));
 
@@ -75,6 +86,10 @@ vi.mock("@/repositories/payment.repository", () => ({
     incrementApplyAttempts: incrementAttemptsMock,
     markAppliedIfPaid: markAppliedMock,
     recordApplyError: recordErrorMock,
+    findPaidByBookingId: findPaidByBookingMock,
+    markReviewRequired: markReviewMock,
+    recordCaptureEvidence: captureEvidenceMock,
+    findUnappliedPaid: findUnappliedPaidMock,
   },
 }));
 
@@ -156,6 +171,11 @@ beforeEach(() => {
     makePayment({ status: "PAID", appliedAt: new Date() }),
   );
   recordErrorMock.mockResolvedValue({});
+  findPaidByBookingMock.mockResolvedValue(null);
+  markReviewMock.mockResolvedValue({});
+  captureEvidenceMock.mockResolvedValue({});
+  findUnappliedPaidMock.mockResolvedValue([]);
+  transitionBookingMock.mockResolvedValue(makeBooking({ status: "PAYMENT_REVIEW" }));
 
   bookingFindByIdMock.mockResolvedValue(makeBooking());
   bookingFindByIdForUserMock.mockResolvedValue(makeBooking());
@@ -207,6 +227,83 @@ describe("payment initiation", () => {
       paymentService.initiate(passenger, { bookingId: "64b7f0c2a1b2c3d4e5f60718" }),
     ).rejects.toThrow();
     expect(paymentUpdateMock).toHaveBeenCalledWith("payment-new", { status: "FAILED" });
+  });
+});
+
+describe("payment initiation with an existing PAID payment (H4)", () => {
+  const bookingId = "64b7f0c2a1b2c3d4e5f60718";
+
+  it("blocks a new session when a PAID payment is already applied", async () => {
+    findPaidByBookingMock.mockResolvedValue(
+      makePayment({ status: "PAID", appliedAt: new Date() }),
+    );
+    paymentFindByIdMock.mockResolvedValue(
+      makePayment({ status: "PAID", appliedAt: new Date() }),
+    );
+
+    await expect(paymentService.initiate(passenger, { bookingId })).rejects.toBeInstanceOf(
+      ConflictError,
+    );
+    expect(initiateMock).not.toHaveBeenCalled();
+    expect(paymentCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("reconciles a PAID but unapplied payment and still blocks a new session", async () => {
+    findPaidByBookingMock.mockResolvedValue(makePayment({ status: "PAID" }));
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID" }));
+
+    await expect(paymentService.initiate(passenger, { bookingId })).rejects.toBeInstanceOf(
+      ConflictError,
+    );
+
+    expect(confirmIfPendingMock).toHaveBeenCalledTimes(1);
+    expect(initiateMock).not.toHaveBeenCalled();
+    expect(paymentCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("parks a PAID but unappliable payment for review instead of charging again", async () => {
+    findPaidByBookingMock.mockResolvedValue(makePayment({ status: "PAID" }));
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID" }));
+    confirmIfPendingMock.mockResolvedValue(null);
+    bookingFindByIdMock.mockResolvedValue(makeBooking()); // reload still PENDING
+
+    await expect(paymentService.initiate(passenger, { bookingId })).rejects.toThrow(
+      /manual review/i,
+    );
+
+    expect(markReviewMock).toHaveBeenCalled();
+    expect(initiateMock).not.toHaveBeenCalled();
+    expect(paymentCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("reuses a recent INITIATED session instead of creating another", async () => {
+    findPaidByBookingMock.mockResolvedValue(null);
+    reusableMock.mockResolvedValue({
+      _id: "payment-reuse",
+      transactionId: "tran-reuse",
+      gatewayPageUrl: "https://sandbox.example/reuse",
+    });
+
+    const result = await paymentService.initiate(passenger, { bookingId });
+
+    expect(result).toMatchObject({
+      paymentId: "payment-reuse",
+      transactionId: "tran-reuse",
+      gatewayPageUrl: "https://sandbox.example/reuse",
+    });
+    expect(initiateMock).not.toHaveBeenCalled();
+    expect(paymentCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("allows a new session when the previous payment FAILED", async () => {
+    findPaidByBookingMock.mockResolvedValue(null);
+    reusableMock.mockResolvedValue(null);
+
+    const result = await paymentService.initiate(passenger, { bookingId });
+
+    expect(result.gatewayPageUrl).toBe("https://sandbox.example/pay");
+    expect(paymentCreateMock).toHaveBeenCalledTimes(1);
+    expect(initiateMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -273,35 +370,56 @@ describe("payment callback security", () => {
     ).rejects.toBeInstanceOf(ConflictError);
   });
 
-  it("never confirms a cancelled booking", async () => {
+  it("records a captured payment for a cancelled booking without confirming it", async () => {
     bookingFindByIdMock.mockResolvedValue(makeBooking({ status: "CANCELLED" }));
-    await expect(
-      paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" }),
-    ).rejects.toBeInstanceOf(ConflictError);
-    expect(markPaidMock).not.toHaveBeenCalled();
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID", reviewRequired: true }));
+
+    const result = await paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" });
+
+    expect(result).toMatchObject({ status: "PAID" });
+    expect(markPaidMock).toHaveBeenCalledTimes(1);
+    expect(confirmIfPendingMock).not.toHaveBeenCalled();
+    expect(markReviewMock).toHaveBeenCalled();
   });
 
-  it("never confirms an expired booking", async () => {
+  it("records a captured payment for an expired booking without confirming it", async () => {
     bookingFindByIdMock.mockResolvedValue(makeBooking({ expiresAt: past() }));
-    await expect(
-      paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" }),
-    ).rejects.toBeInstanceOf(ConflictError);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID", reviewRequired: true }));
+
+    const result = await paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" });
+
+    expect(result).toMatchObject({ status: "PAID" });
+    expect(confirmIfPendingMock).not.toHaveBeenCalled();
+    expect(markReviewMock).toHaveBeenCalled();
+    expect(transitionBookingMock).toHaveBeenCalledWith(
+      "booking-1",
+      ["PENDING", "EXPIRED"],
+      { $set: { status: "PAYMENT_REVIEW" } },
+    );
   });
 
-  it("never confirms a booking whose seat hold expired", async () => {
+  it("records a captured payment when the seat hold expired", async () => {
     reservationsMock.mockResolvedValue([
       { _id: "res-1", status: "HELD", expiresAt: past() },
     ]);
-    await expect(
-      paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" }),
-    ).rejects.toBeInstanceOf(ConflictError);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID", reviewRequired: true }));
+
+    const result = await paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" });
+
+    expect(result).toMatchObject({ status: "PAID" });
+    expect(confirmIfPendingMock).not.toHaveBeenCalled();
+    expect(markReviewMock).toHaveBeenCalled();
   });
 
-  it("never confirms a booking with no seat holds", async () => {
+  it("records a captured payment when the booking has no seat holds", async () => {
     bookingFindByIdMock.mockResolvedValue(makeBooking({ seatReservationIds: [] }));
-    await expect(
-      paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" }),
-    ).rejects.toBeInstanceOf(ConflictError);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID", reviewRequired: true }));
+
+    const result = await paymentService.handleSuccess({ tran_id: "tran-1", val_id: "val-1" });
+
+    expect(result).toMatchObject({ status: "PAID" });
+    expect(confirmIfPendingMock).not.toHaveBeenCalled();
+    expect(markReviewMock).toHaveBeenCalled();
   });
 
   it("rejects when the payment was claimed concurrently", async () => {
@@ -322,6 +440,9 @@ describe("payment callback security", () => {
     expect(result).toMatchObject({ status: "PAID" });
     expect(markAppliedMock).not.toHaveBeenCalled();
     expect(recordErrorMock).toHaveBeenCalled();
+    // A transient failure stays queued for reconciliation instead of being
+    // parked permanently on the first attempt.
+    expect(markReviewMock).not.toHaveBeenCalled();
   });
 
   it("confirms the booking and its seats for a valid callback", async () => {
@@ -501,6 +622,45 @@ describe("payment application recovery", () => {
     ]);
     expect(bookingConfirmWins).toBe(1);
     expect(applied).toBe(true);
+  });
+});
+
+describe("PAID-but-unapplied reconciliation (H1)", () => {
+  it("applies a recoverable payment", async () => {
+    findUnappliedPaidMock.mockResolvedValue([makePayment({ status: "PAID" })]);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID" }));
+
+    const result = await paymentService.reconcileUnappliedPayments();
+
+    expect(result).toMatchObject({ processed: 1, applied: 1, review: 0 });
+    expect(markReviewMock).not.toHaveBeenCalled();
+  });
+
+  it("parks a permanently unappliable payment for manual review", async () => {
+    findUnappliedPaidMock.mockResolvedValue([makePayment({ status: "PAID" })]);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID" }));
+    confirmIfPendingMock.mockResolvedValue(null);
+    bookingFindByIdMock.mockResolvedValue(makeBooking({ expiresAt: past() }));
+
+    const result = await paymentService.reconcileUnappliedPayments();
+
+    expect(result).toMatchObject({ processed: 1, review: 1 });
+    expect(markReviewMock).toHaveBeenCalledWith("payment-1", expect.any(String));
+    expect(transitionBookingMock).toHaveBeenCalled();
+  });
+
+  it("defers a transient failure until the retry threshold", async () => {
+    findUnappliedPaidMock.mockResolvedValue([
+      makePayment({ status: "PAID", applyAttempts: 0 }),
+    ]);
+    paymentFindByIdMock.mockResolvedValue(makePayment({ status: "PAID" }));
+    confirmIfPendingMock.mockResolvedValue(null);
+    bookingFindByIdMock.mockResolvedValue(makeBooking()); // still PENDING
+
+    const result = await paymentService.reconcileUnappliedPayments();
+
+    expect(result).toMatchObject({ processed: 1, deferred: 1, review: 0 });
+    expect(markReviewMock).not.toHaveBeenCalled();
   });
 });
 

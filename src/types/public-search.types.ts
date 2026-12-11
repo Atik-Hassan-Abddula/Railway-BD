@@ -56,3 +56,88 @@ export interface PublicScheduleResult {
   availability: PublicAvailability;
   scheduleStatus: string;
 }
+
+/** One departure on the public all-trains board. */
+export interface PublicTrainSchedule {
+  scheduleId: string;
+  train: {
+    _id: string;
+    name: string;
+    code: string;
+    trainType: string | null;
+  };
+  route: {
+    _id: string;
+    name: string;
+    code: string | null;
+  };
+  journeyDate: string;
+  departureAt: string;
+  arrivalAt: string;
+  origin: PublicStopSummary;
+  destination: PublicStopSummary;
+  stopsCount: number;
+  durationMinutes: number | null;
+  fare: PublicFareSummary | null;
+  availability: PublicAvailability;
+  scheduleStatus: string;
+}
+
+export interface PublicTrainScheduleStop {
+  station: { _id: string; name: string; code: string };
+  sequence: number;
+  distanceKm: number;
+  arrivalAt: string | null;
+  departureAt: string | null;
+}
+
+export type PublicSeatStatus = "AVAILABLE" | "HELD" | "CONFIRMED" | "UNAVAILABLE";
+
+export interface PublicCoachSeat {
+  _id: string;
+  seatNumber: string;
+  seatType: string;
+  status: PublicSeatStatus;
+}
+
+export interface PublicCoachMap {
+  _id: string;
+  code: string;
+  coachType: string;
+  capacity: number;
+  seats: PublicCoachSeat[];
+}
+
+/** Public, read-only seat map and journey details for one departure. */
+export interface PublicTrainScheduleDetails {
+  scheduleId: string;
+  journeyDate: string;
+  departureAt: string;
+  arrivalAt: string;
+  scheduleStatus: string;
+  fareMultiplier: number;
+  train: {
+    _id: string;
+    name: string;
+    code: string;
+    trainType: string | null;
+  };
+  route: {
+    _id: string;
+    name: string;
+    code: string | null;
+    totalDistanceKm: number;
+    stops: PublicTrainScheduleStop[];
+  };
+  from: PublicTrainScheduleStop;
+  to: PublicTrainScheduleStop;
+  distanceKm: number;
+  inventory: {
+    totalSeats: number;
+    availableSeats: number;
+    status: string;
+  } | null;
+  coaches: PublicCoachMap[];
+  /** Per-passenger fare for each coach class, or null when no rule matches. */
+  faresByCoachType: Record<string, number | null>;
+}
