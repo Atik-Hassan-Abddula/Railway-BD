@@ -4,6 +4,7 @@ import { apiSuccess, withApiHandler } from "@/lib/api-response";
 import { CHAT_REQUEST_MAX_BYTES } from "@/lib/chat";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request";
+import { getCurrentUser } from "@/lib/session";
 import { chatService } from "@/services/chat.service";
 import { chatRequestSchema } from "@/validations/chat.schema";
 
@@ -39,7 +40,8 @@ export const POST = withApiHandler(async (request: NextRequest) => {
   }
 
   const input = await parseJsonBody(request, chatRequestSchema);
-  const reply = await chatService.reply(input.messages);
+  const user = await getCurrentUser();
+  const result = await chatService.reply(user?.id ?? null, input);
 
-  return apiSuccess({ reply });
+  return apiSuccess(result);
 });

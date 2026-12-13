@@ -26,7 +26,7 @@ export function PublicShell({ children, footer = true }: PublicShellProps) {
       <PublicNavbar user={user} loading={isPending} />
       <div className="flex flex-1 flex-col">{children}</div>
       {footer ? <PublicFooter user={user} loading={isPending} /> : null}
-      <ChatWidget />
+      <ChatWidget signedIn={Boolean(user)} />
     </div>
   );
 }

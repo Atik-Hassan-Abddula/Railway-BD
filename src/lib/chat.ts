@@ -29,7 +29,7 @@ export const CHAT_REQUEST_MAX_BYTES = 64 * 1024;
 
 /** Shared user-facing warning for personal data that must never reach Gemini. */
 export const SENSITIVE_CHAT_DATA_MESSAGE =
-  "Please remove personal details (names, phone numbers, email, booking IDs, passwords or tokens) before sending. RailWay BD does not need them in chat.";
+  "Please remove personal details (names, phone numbers, email addresses, booking IDs, passwords or tokens) before sending. RailWay BD does not need them in chat.";
 
 /**
  * Conservative patterns for data that must not leave the app. This is a
@@ -43,8 +43,10 @@ const SENSITIVE_CHAT_PATTERNS: readonly RegExp[] = [
   /(?:\+?880[\s-]?|0)1[3-9][\d\s-]{7,11}\d\b/,
   // Explicit international numbers
   /\+\d{1,3}[\s-]?\d{6,14}\b/,
-  // Long contiguous identifiers (NID, account, card, etc.)
-  /\b\d{9,}\b/,
+  // Long unlabeled identifiers (card/NID/account range)
+  /\b\d{13,19}\b/,
+  // Labelled identifiers, which can be shorter
+  /\b(?:nid|national\s+id|passport|account|card|mobile|phone|student\s+id|registration)\s*(?:number|no\.?)?\s*[:#-]?\s*\d{6,}\b/i,
   // Grouped 16-digit card numbers
   /\b(?:\d{4}[ -]){3}\d{4}\b/,
   // Authentication tokens

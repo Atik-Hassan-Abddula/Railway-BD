@@ -93,12 +93,28 @@ describe("containsSensitiveChatData", () => {
   });
 
   it.each([
+    "হ্যালো",
+    "তুমি কে?",
+    "তুমি কি কি সাহায্য করতে পারো?",
+    "বাংলাদেশের রাজধানী কোথায়?",
+    "JavaScript কী?",
+    "Explain React in simple English.",
+    "Write an email for me.",
+    "How can you help me?",
+    "Explain Next.js.",
+    "How can I book a train ticket?",
+    "আমি কীভাবে ট্রেনের টিকিট বুক করব?",
+    "How can I find train schedules?",
     "How do I book a ticket?",
     "Are there trains on 2026-12-13 at 10:30?",
     "What is the fare from Dhaka to Chattogram?",
     "How many seats are available?",
+    "What is 123456789 + 1?",
+    "Explain photosynthesis simply.",
+    "How do I solve 2x + 3 = 11?",
+    "ami kivabe train ticket book korbo?",
     "ট্রেনের সময়সূচি কীভাবে দেখব?",
-  ])("allows ordinary travel questions: %s", (value) => {
+  ])("allows ordinary conversation and travel questions: %s", (value) => {
     expect(containsSensitiveChatData(value)).toBe(false);
   });
 });

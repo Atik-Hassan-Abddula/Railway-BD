@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -20,16 +21,60 @@ import {
   type ChatRole,
 } from "@/lib/chat";
 import { cn } from "@/lib/cn";
-import { CloseIcon, TrainIcon } from "@/components/ui/icons";
+import { CloseIcon, PlusIcon, TrainIcon, TrashIcon } from "@/components/ui/icons";
 
 interface UiMessage {
-  id: number;
+  id: string;
   role: ChatRole;
   content: string;
 }
 
 interface ChatReply {
   reply: string;
+  conversationId?: string;
+  saved?: boolean;
+  memorySaved?: boolean;
+}
+
+interface ConversationSummary {
+  _id: string;
+  title: string;
+  lastMessageAt: string | null;
+}
+
+interface ConversationDetails {
+  conversation: ConversationSummary;
+  messages: Array<{
+    _id: string;
+    role: ChatRole;
+    content: string;
+    createdAt: string;
+  }>;
+}
+
+interface MemoryItem {
+  _id: string;
+  content: string;
+  createdAt: string;
+}
+
+interface MemoryResponse {
+  enabled: boolean;
+  items: MemoryItem[];
+}
+
+export interface ChatWidgetProps {
+  /** Auth state comes from the shared PublicShell session, never from storage. */
+  signedIn?: boolean;
+}
+
+type ChatView = "chat" | "history" | "memory";
+
+function formatWhen(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 const SUGGESTIONS: Array<{ text: string; lang?: "bn" }> = [
@@ -40,9 +85,9 @@ const SUGGESTIONS: Array<{ text: string; lang?: "bn" }> = [
 ];
 
 const WELCOME_EN =
-  "Hello! I'm the RailWay BD assistant. I can help with train searches, tickets, fares and journey planning. I can't see live schedules, seats or bookings in chat.";
+  "Hello! I'm the RailWay BD assistant. Ask me anything in Bangla, English or Banglish - general questions, study help, coding, writing, or RailWay BD train and ticket questions. If you give a From station, To station and date, I can look up public train schedules. I can't access bookings or payments in chat.";
 const WELCOME_BN =
-  "হ্যালো! আমি RailWay BD সহায়ক। ট্রেন খোঁজা, টিকিট, ভাড়া ও যাত্রা পরিকল্পনায় সাহায্য করতে পারি। চ্যাটে আমি লাইভ সময়সূচি, সিট বা বুকিং দেখতে পারি না।";
+  "হ্যালো! আমি RailWay BD সহায়ক। বাংলা, ইংরেজি বা Banglish-এ যেকোনো প্রশ্ন করুন - সাধারণ জ্ঞান, পড়াশোনা, কোডিং, লেখালেখি বা RailWay BD-এর ট্রেন ও টিকিট বিষয়ক প্রশ্ন। স্টেশন ও তারিখ দিলে আমি পাবলিক ট্রেনের সময়সূচি খুঁজে দেখতে পারি। চ্যাটে বুকিং বা পেমেন্টের তথ্য দেখতে পারি না।";
 
 function friendlyError(error: unknown): string {
   if (error instanceof ApiClientError) {
@@ -151,25 +196,71 @@ function SendIcon({ className }: { className?: string }) {
   );
 }
 
-export function ChatWidget() {
+export function ChatWidget({ signedIn = false }: ChatWidgetProps) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<ChatView>("chat");
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failedHistory, setFailedHistory] = useState<ChatMessage[] | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [conversationsError, setConversationsError] = useState<string | null>(null);
+  const [loadingConversation, setLoadingConversation] = useState(false);
+
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [confirmClearMemory, setConfirmClearMemory] = useState(false);
 
   const nextIdRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const previouslyOpenRef = useRef(false);
+  const previouslySignedInRef = useRef(signedIn);
 
-  function nextId() {
+  function nextId(): string {
     nextIdRef.current += 1;
-    return nextIdRef.current;
+    return `local-${nextIdRef.current}`;
   }
+
+  const loadConversations = useCallback(async () => {
+    setConversationsLoading(true);
+    setConversationsError(null);
+    try {
+      const result = await apiClient.get<ConversationSummary[]>(
+        "/api/v1/chat/conversations?page=1&limit=20",
+      );
+      setConversations(result.data);
+    } catch {
+      setConversationsError("Could not load your conversations.");
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, []);
+
+  // Signing in or out changes the owner: never keep another account's state.
+  useEffect(() => {
+    if (previouslySignedInRef.current === signedIn) return;
+    previouslySignedInRef.current = signedIn;
+
+    setView("chat");
+    setMessages([]);
+    setConversationId(null);
+    setConversations([]);
+    setMemories([]);
+    setError(null);
+    setFailedHistory(null);
+    setSaveNotice(null);
+  }, [signedIn]);
 
   useEffect(() => {
     if (!open) return;
@@ -208,11 +299,27 @@ export function ChatWidget() {
   async function requestReply(history: ChatMessage[]) {
     setSending(true);
     setError(null);
+    setSaveNotice(null);
 
     try {
+      const lastMessage = history[history.length - 1];
+      // Signed-in conversations are reconstructed on the server from the
+      // owned conversation. Only the new user turn is needed from the client.
+      const payloadMessages =
+        signedIn && lastMessage
+          ? [lastMessage]
+          : trimChatHistory(history, CHAT_CLIENT_HISTORY_MESSAGES);
+
       const result = await apiClient.post<ChatReply>("/api/v1/chat", {
-        messages: trimChatHistory(history, CHAT_CLIENT_HISTORY_MESSAGES),
+        messages: payloadMessages,
+        ...(conversationId ? { conversationId } : {}),
       });
+
+      if (result.data.conversationId) setConversationId(result.data.conversationId);
+      if (result.data.saved === false) {
+        setSaveNotice("Reply received, but it could not be saved to your history.");
+      }
+      if (result.data.saved) void loadConversations();
 
       setMessages((current) => [
         ...current,
@@ -289,6 +396,114 @@ export function ChatWidget() {
     void requestReply(failedHistory);
   }
 
+  function startNewChat() {
+    setConversationId(null);
+    setMessages([]);
+    setError(null);
+    setFailedHistory(null);
+    setSaveNotice(null);
+    setView("chat");
+  }
+
+  async function openConversation(id: string) {
+    setView("chat");
+    setLoadingConversation(true);
+    setError(null);
+
+    try {
+      const result = await apiClient.get<ConversationDetails>(
+        `/api/v1/chat/conversations?id=${id}`,
+      );
+      setConversationId(id);
+      setMessages(
+        result.data.messages.map((message) => ({
+          id: message._id,
+          role: message.role,
+          content: message.content,
+        })),
+      );
+      setFailedHistory(null);
+      setSaveNotice(null);
+    } catch {
+      setError("Could not load that conversation.");
+    } finally {
+      setLoadingConversation(false);
+    }
+  }
+
+  async function openMemoryView() {
+    setView("memory");
+    setMemoryLoading(true);
+    setMemoryError(null);
+
+    try {
+      const result = await apiClient.get<MemoryResponse>(
+        "/api/v1/chat/memories",
+      );
+      setMemories(result.data.items);
+      setMemoryEnabled(result.data.enabled);
+    } catch {
+      setMemoryError("Could not load saved memories.");
+    } finally {
+      setMemoryLoading(false);
+    }
+  }
+
+  async function toggleMemory() {
+    setMemoryBusy(true);
+    setMemoryError(null);
+
+    try {
+      const result = await apiClient.patch<{ enabled: boolean }>(
+        "/api/v1/chat/memories",
+        { enabled: !memoryEnabled },
+      );
+      setMemoryEnabled(result.data.enabled);
+    } catch {
+      setMemoryError("Could not update the memory setting.");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function deleteMemory(id: string) {
+    setMemoryBusy(true);
+    setMemoryError(null);
+
+    try {
+      await apiClient.delete<{ deleted: boolean }>(
+        `/api/v1/chat/memories?id=${id}`,
+      );
+      setMemories((current) => current.filter((memory) => memory._id !== id));
+    } catch {
+      setMemoryError("Could not delete that memory.");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function clearMemories() {
+    if (!confirmClearMemory) {
+      setConfirmClearMemory(true);
+      return;
+    }
+
+    setMemoryBusy(true);
+    setMemoryError(null);
+
+    try {
+      await apiClient.delete<{ deletedCount: number }>(
+        "/api/v1/chat/memories?all=true",
+      );
+      setMemories([]);
+      setConfirmClearMemory(false);
+    } catch {
+      setMemoryError("Could not clear saved memories.");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
   return (
     <>
       {open ? (
@@ -312,7 +527,7 @@ export function ChatWidget() {
                   RailWay BD Assistant
                 </p>
                 <p className="truncate text-[11px] text-slate-400">
-                  Bangla &amp; English · Railway travel support
+                  Bangla &amp; English · General AI assistant
                 </p>
               </div>
             </div>
@@ -326,6 +541,199 @@ export function ChatWidget() {
             </button>
           </header>
 
+          {signedIn ? (
+            <div className="flex items-center gap-1 border-b border-white/10 bg-slate-950/40 px-2 py-1.5">
+              {(
+                [
+                  ["chat", "Chat"],
+                  ["history", "History"],
+                  ["memory", "Memory"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    if (key === "memory") {
+                      void openMemoryView();
+                      return;
+                    }
+                    setView(key);
+                    if (key === "history") void loadConversations();
+                  }}
+                  aria-pressed={view === key}
+                  className={cn(
+                    "rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    view === key
+                      ? "bg-blue-500/15 text-blue-200"
+                      : "text-slate-400 hover:bg-white/5 hover:text-white",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={startNewChat}
+                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+              >
+                <PlusIcon className="h-3.5 w-3.5" />
+                New
+              </button>
+            </div>
+          ) : null}
+
+          {view === "history" ? (
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Your conversations
+                </p>
+                {conversationsLoading ? (
+                  <span className="text-[11px] text-slate-500">Loading…</span>
+                ) : null}
+              </div>
+
+              {conversationsError ? (
+                <p role="alert" className="text-sm text-red-300">
+                  {conversationsError}
+                </p>
+              ) : null}
+
+              {!conversationsLoading &&
+              conversations.length === 0 &&
+              !conversationsError ? (
+                <p className="text-sm leading-6 text-slate-400">
+                  No saved conversations yet. Send a message to start one.
+                </p>
+              ) : null}
+
+              {loadingConversation ? (
+                <p className="text-xs text-slate-500">Loading conversation…</p>
+              ) : null}
+
+              <ul className="space-y-2">
+                {conversations.map((conversation) => (
+                  <li key={conversation._id}>
+                    <button
+                      type="button"
+                      onClick={() => void openConversation(conversation._id)}
+                      disabled={loadingConversation}
+                      className={cn(
+                        "w-full rounded-xl border px-3 py-2.5 text-left transition-colors disabled:opacity-60",
+                        conversationId === conversation._id
+                          ? "border-blue-400/30 bg-blue-500/10"
+                          : "border-white/10 bg-slate-950/40 hover:border-blue-400/30 hover:bg-blue-500/10",
+                      )}
+                    >
+                      <span className="block truncate text-sm text-slate-200">
+                        {conversation.title}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] text-slate-500">
+                        {formatWhen(conversation.lastMessageAt)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : view === "memory" ? (
+            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/40 px-3 py-2.5">
+                <div>
+                  <p className="text-sm font-medium text-slate-200">
+                    Long-term memory
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
+                    Only explicit, non-sensitive notes are saved.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={memoryEnabled}
+                  aria-label="Toggle long-term memory"
+                  disabled={memoryBusy}
+                  onClick={() => void toggleMemory()}
+                  className={cn(
+                    "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60",
+                    memoryEnabled ? "bg-blue-600" : "bg-slate-700",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform",
+                      memoryEnabled ? "left-[1.375rem]" : "left-0.5",
+                    )}
+                  />
+                </button>
+              </div>
+
+              {!memoryEnabled ? (
+                <p className="text-xs leading-5 text-amber-200">
+                  Memory is off. Existing memories are kept but are not used or
+                  added to new chats.
+                </p>
+              ) : null}
+
+              {memoryError ? (
+                <p role="alert" className="text-sm text-red-300">
+                  {memoryError}
+                </p>
+              ) : null}
+
+              {memoryLoading ? (
+                <p className="text-sm text-slate-400">Loading memories…</p>
+              ) : null}
+
+              {!memoryLoading && memories.length === 0 ? (
+                <p className="text-sm leading-6 text-slate-400">
+                  No saved memories. Try “Remember that I prefer short answers.”
+                </p>
+              ) : null}
+
+              <ul className="space-y-2">
+                {memories.map((memory) => (
+                  <li
+                    key={memory._id}
+                    className="flex items-start gap-2 rounded-xl border border-white/10 bg-slate-950/40 px-3 py-2.5"
+                  >
+                    <p className="flex-1 text-sm leading-5 text-slate-300">
+                      {memory.content}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void deleteMemory(memory._id)}
+                      disabled={memoryBusy}
+                      aria-label={`Delete memory: ${memory.content}`}
+                      className="rounded p-1 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+                    >
+                      <TrashIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {memories.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void clearMemories()}
+                  disabled={memoryBusy}
+                  className={cn(
+                    "w-full rounded-lg border px-3 py-2 text-xs font-medium transition-colors disabled:opacity-60",
+                    confirmClearMemory
+                      ? "border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20"
+                      : "border-white/10 text-slate-400 hover:border-red-500/30 hover:text-red-200",
+                  )}
+                >
+                  {confirmClearMemory
+                    ? "Tap again to clear all memories"
+                    : "Clear all memories"}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <>
           <div
             ref={scrollRef}
             role="log"
@@ -402,6 +810,15 @@ export function ChatWidget() {
             ) : null}
           </div>
 
+          {saveNotice ? (
+            <p
+              role="status"
+              className="border-t border-amber-500/20 bg-amber-500/10 px-4 py-2 text-[11px] leading-4 text-amber-200"
+            >
+              {saveNotice}
+            </p>
+          ) : null}
+
           <form
             onSubmit={handleSubmit}
             className="border-t border-white/10 bg-slate-950/60 p-3"
@@ -414,7 +831,7 @@ export function ChatWidget() {
                 onKeyDown={handleKeyDown}
                 rows={1}
                 maxLength={CHAT_MAX_MESSAGE_LENGTH}
-                placeholder="Ask about trains, tickets or fares…"
+                placeholder="Ask anything in Bangla or English…"
                 aria-label="Message the RailWay BD assistant"
                 className="max-h-28 min-h-6 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none"
               />
@@ -431,12 +848,17 @@ export function ChatWidget() {
               AI assistant · no live booking data · don&apos;t share personal details
             </p>
           </form>
+            </>
+          )}
         </section>
       ) : (
         <button
           ref={launcherRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setOpen(true);
+            if (signedIn) void loadConversations();
+          }}
           aria-label="Open RailWay BD assistant"
           aria-haspopup="dialog"
           aria-expanded={false}
