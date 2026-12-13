@@ -69,6 +69,33 @@ export function getSslCommerzConfig(): SslCommerzConfig | null {
   };
 }
 
+export interface GeminiConfig {
+  apiKey: string;
+  model: string;
+}
+
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+/** Model ids are path segments, so only allow safe characters. */
+const GEMINI_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Server-only Gemini configuration. Read lazily so builds and unrelated pages
+ * do not require the assistant to be configured.
+ */
+export function getGeminiConfig(): GeminiConfig {
+  const apiKey = required("GEMINI_API_KEY");
+  const rawModel = optional("GEMINI_MODEL") ?? DEFAULT_GEMINI_MODEL;
+  const model = rawModel.replace(/^models\//, "");
+
+  if (!GEMINI_MODEL_PATTERN.test(model)) {
+    throw new Error(
+      'Invalid GEMINI_MODEL. Use a model id such as "gemini-3.8-flash".',
+    );
+  }
+
+  return { apiKey, model };
+}
+
 export function isProduction(): boolean {
   return process.env.NODE_ENV === "production";
 }

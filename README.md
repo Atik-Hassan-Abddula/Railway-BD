@@ -36,6 +36,8 @@ See `.env.example` for the full list. Never commit real values and never prefix 
 | `SSLCOMMERZ_STORE_PASSWORD` | SSLCommerz store password |
 | `SSLCOMMERZ_IS_SANDBOX` | `true` for the sandbox gateway |
 | `CRON_SECRET` | Bearer secret for the internal expiry endpoint |
+| `GEMINI_API_KEY` | Server-side Google Gemini API key for the chatbot (never expose to clients) |
+| `GEMINI_MODEL` | Gemini model id, e.g. `gemini-3.8-flash` (free tier; no paid fallback) |
 | `BOOTSTRAP_SUPER_ADMIN_EMAIL` | Email of the first Super Admin (CLI only) |
 | `BOOTSTRAP_SUPER_ADMIN_PASSWORD` | Password for the first Super Admin (CLI only, min 12 chars) |
 | `BOOTSTRAP_SUPER_ADMIN_NAME` | Optional display name for the first Super Admin |
@@ -153,6 +155,7 @@ All `/api/v1` responses use:
 | `/api/v1/fare-rules` | GET, POST, PATCH | `FARE_READ` / `FARE_MANAGE` |
 | `/api/v1/journey-inventory` | GET, POST, PATCH | `INVENTORY_READ` / `INVENTORY_MANAGE` |
 | `/api/v1/internal/expire-bookings` | GET, POST | `CRON_SECRET` header |
+| `/api/v1/chat` | POST | Public RailWay BD assistant (Gemini; no database access) |
 
 ## Roles
 

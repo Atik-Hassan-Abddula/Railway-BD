@@ -5,6 +5,7 @@ import { useSession } from "@/lib/auth-client";
 import { toSessionUser } from "@/lib/auth-navigation";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { PublicNavbar } from "@/components/layout/public-navbar";
+import { ChatWidget } from "@/components/chat/chat-widget";
 
 export interface PublicShellProps {
   children: ReactNode;
@@ -25,6 +26,7 @@ export function PublicShell({ children, footer = true }: PublicShellProps) {
       <PublicNavbar user={user} loading={isPending} />
       <div className="flex flex-1 flex-col">{children}</div>
       {footer ? <PublicFooter user={user} loading={isPending} /> : null}
+      <ChatWidget />
     </div>
   );
 }
