@@ -36,6 +36,7 @@ export interface PublicNavbarProps {
  */
 const NAV_LINKS = [
   { href: "/", label: "Home" },
+  { href: "/trains", label: "Trains" },
   { href: "/#search", label: "Search Trains" },
 ];
 

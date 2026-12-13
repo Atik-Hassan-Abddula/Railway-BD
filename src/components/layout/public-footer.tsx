@@ -36,6 +36,11 @@ export function PublicFooter({ user, loading }: PublicFooterProps) {
               </Link>
             </li>
             <li>
+              <Link href="/trains" className={LINK_CLASS}>
+                Trains
+              </Link>
+            </li>
+            <li>
               <Link href="/#search" className={LINK_CLASS}>
                 Search trains
               </Link>
@@ -69,6 +74,10 @@ export function PublicFooter({ user, loading }: PublicFooterProps) {
           <p className="mt-3 text-sm text-slate-400">
             RailWay BD combines journey planning with an administration workspace for
             stations, routes, trains and railway operations.
+          </p>
+          <p className="mt-3 text-sm text-slate-400">
+            Need help? Use the RailWay BD assistant or sign in to your dashboard for
+            booking support.
           </p>
         </div>
       </div>
