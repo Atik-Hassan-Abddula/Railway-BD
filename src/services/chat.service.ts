@@ -3,16 +3,19 @@ import "server-only";
 import { z } from "zod";
 import { getGeminiConfig } from "@/config/env";
 import {
+  ApiError,
   BadRequestError,
   NotFoundError,
   ServiceUnavailableError,
-  TooManyRequestsError,
   ValidationError,
 } from "@/lib/api-error";
 import {
+  CHAT_ERROR_CODES,
   CHAT_MAX_MESSAGES,
   SENSITIVE_CHAT_DATA_MESSAGE,
   containsSensitiveChatData,
+  geminiQuotaMessage,
+  toBanglaDigits,
   toGeminiContents,
   type ChatMessage,
 } from "@/lib/chat";
@@ -20,6 +23,7 @@ import { logger } from "@/lib/logger";
 import { chatConversationRepository } from "@/repositories/chat-conversation.repository";
 import { publicSearchService } from "@/services/public-search.service";
 import { chatMemoryService } from "@/services/chat-memory.service";
+import { BD_TIME_ZONE, formatDuration } from "@/utils/date-time";
 import { dateKeySchema } from "@/validations/common.schema";
 import type { ChatRequestInput } from "@/validations/chat.schema";
 
@@ -85,11 +89,13 @@ const RAILWAY_FUNCTION_DECLARATIONS = [
       properties: {
         fromStation: {
           type: "STRING",
-          description: "Boarding station name or code, for example Dhaka or DAC.",
+          description:
+            "Boarding station name in Bangla or English, or its station code (for example ঢাকা, Dhaka or DAC). Never invent a station.",
         },
         toStation: {
           type: "STRING",
-          description: "Destination station name or code, for example Chattogram or CTG.",
+          description:
+            "Destination station name in Bangla or English, or its station code (for example চট্টগ্রাম, Chattogram or CTG). Never invent a station.",
         },
         date: {
           type: "STRING",
@@ -109,13 +115,7 @@ interface GeminiFunctionCall {
 
 type GeminiPart =
   | { text: string }
-  | { functionCall: GeminiFunctionCall }
-  | {
-      functionResponse: {
-        name: string;
-        response: Record<string, unknown>;
-      };
-    };
+  | { functionCall: GeminiFunctionCall };
 
 interface GeminiTurn {
   role: "user" | "model";
@@ -225,12 +225,71 @@ async function sendGeminiRequest(
   return response;
 }
 
+function parseRetryAfterHeader(value: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
+  }
+
+  const date = Date.parse(trimmed);
+  if (Number.isNaN(date)) return null;
+  const seconds = Math.ceil((date - Date.now()) / 1000);
+  return seconds > 0 ? seconds : null;
+}
+
+interface GeminiErrorDetail {
+  retryDelay?: string;
+}
+
+interface GeminiErrorPayload {
+  error?: { details?: GeminiErrorDetail[] };
+}
+
+/**
+ * Reads only the retry delay from a Gemini error. The upstream body/message is
+ * never logged or forwarded because it can contain configuration details.
+ */
+async function readGeminiRetryDelay(response: Response): Promise<number | null> {
+  const headerDelay = parseRetryAfterHeader(response.headers.get("retry-after"));
+  let bodyDelay: number | null = null;
+
+  try {
+    const payload = (await response.json()) as GeminiErrorPayload;
+    for (const detail of payload.error?.details ?? []) {
+      if (typeof detail.retryDelay !== "string") continue;
+      const match = /^(\d+)s$/.exec(detail.retryDelay.trim());
+      if (!match) continue;
+
+      const seconds = Number(match[1]);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        bodyDelay = Math.ceil(seconds);
+        break;
+      }
+    }
+  } catch {
+    // Non-JSON error body: keep any valid Retry-After header instead.
+  }
+
+  return bodyDelay ?? headerDelay;
+}
+
 async function readGeminiResponse(response: Response): Promise<GeminiResponse> {
   // Free-tier only: report the failure; never retry with a paid model.
   if (response.status === 429) {
-    logger.warn("Gemini free-tier quota or rate limit reached");
-    throw new TooManyRequestsError(
-      "The free Gemini quota is temporarily exhausted. Please try again later.",
+    // A daily quota 429 is never retried automatically.
+    const retryAfterSeconds = await readGeminiRetryDelay(response);
+    logger.warn(
+      "Gemini free-tier quota or rate limit reached",
+      retryAfterSeconds === null ? undefined : { retryAfterSeconds },
+    );
+    throw new ApiError(
+      429,
+      CHAT_ERROR_CODES.GEMINI_QUOTA_EXHAUSTED,
+      geminiQuotaMessage(retryAfterSeconds),
+      retryAfterSeconds === null ? undefined : { retryAfterSeconds },
     );
   }
 
@@ -274,6 +333,16 @@ type StationResolution =
       matches: Array<{ name: string; code: string }>;
     };
 
+function normalizeStationText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function resolveStation(value: string): Promise<StationResolution> {
   const query = value.trim();
   const result = await publicSearchService.listStations({
@@ -282,11 +351,11 @@ async function resolveStation(value: string): Promise<StationResolution> {
     search: query,
   });
 
-  const normalized = query.toLowerCase();
+  const normalized = normalizeStationText(query);
   const exact = result.items.filter(
     (station) =>
-      station.name.toLowerCase() === normalized ||
-      station.code.toLowerCase() === normalized,
+      normalizeStationText(station.name) === normalized ||
+      normalizeStationText(station.code) === normalized,
   );
   const candidates = exact.length > 0 ? exact : result.items;
 
@@ -299,7 +368,12 @@ async function resolveStation(value: string): Promise<StationResolution> {
   }
 
   if (candidates.length === 0) {
-    return { ok: false, error: "Station not found.", matches: [] };
+    return {
+      ok: false,
+      error:
+        "Station not found. Ask the user for the exact station name or station code.",
+      matches: [],
+    };
   }
 
   return {
@@ -312,7 +386,144 @@ async function resolveStation(value: string): Promise<StationResolution> {
   };
 }
 
-async function searchTrains(args: unknown): Promise<Record<string, unknown>> {
+export interface RailwayLookupTrain {
+  train: string;
+  trainCode: string;
+  trainType: string | null;
+  route: string;
+  departureAt: string | null;
+  arrivalAt: string | null;
+  durationMinutes: number | null;
+  fare: { perPassenger: number; currency: string } | null;
+  availability: {
+    status: string;
+    totalSeats: number | null;
+    availableSeats: number | null;
+  };
+  scheduleStatus: string;
+}
+
+export interface RailwayLookupResult {
+  ok: boolean;
+  from?: { name: string; code: string };
+  to?: { name: string; code: string };
+  journeyDate?: string;
+  count?: number;
+  trains?: RailwayLookupTrain[];
+  note?: string;
+  error?: string;
+  field?: string;
+  matches?: Array<{ name: string; code: string }>;
+}
+
+function detectChatLanguage(text: string): "bn" | "en" {
+  return /[\u0980-\u09FF]/.test(text) ? "bn" : "en";
+}
+
+function formatDhakaDateTime(value?: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: BD_TIME_ZONE,
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+}
+
+function formatAvailability(
+  availability: RailwayLookupTrain["availability"],
+  bangla: boolean,
+): string {
+  if (availability.status === "AVAILABLE") {
+    if (availability.availableSeats !== null && availability.totalSeats !== null) {
+      return bangla
+        ? `${toBanglaDigits(availability.availableSeats)}টি সিট খালি (মোট ${toBanglaDigits(availability.totalSeats)}টির মধ্যে, পুরো যাত্রা)`
+        : `${availability.availableSeats} of ${availability.totalSeats} seats available (whole journey)`;
+    }
+    return bangla ? "সিট খালি (পুরো যাত্রা)" : "Seats available (whole journey)";
+  }
+  if (availability.status === "SOLD_OUT") return bangla ? "সিট নেই" : "Sold out";
+  if (availability.status === "CLOSED") return bangla ? "বুকিং বন্ধ" : "Booking closed";
+  return bangla ? "সিট তথ্য এখনো খোলা হয়নি" : "Inventory not open";
+}
+
+/**
+ * Deterministic railway answer built only from verified public lookup data.
+ * Anything the lookup did not provide is described as unavailable rather than
+ * filled in by the model.
+ */
+export function formatRailwayLookupResult(
+  result: RailwayLookupResult,
+  language: "bn" | "en" = "en",
+): string {
+  const bangla = language === "bn";
+
+  if (!result.ok) {
+    const detail =
+      result.error ??
+      (bangla ? "রেলওয়ে তথ্য পাওয়া যায়নি।" : "The railway lookup could not be completed.");
+    const matches = result.matches?.length
+      ? bangla
+        ? ` সম্ভাব্য স্টেশন: ${result.matches.map((match) => `${match.name} (${match.code})`).join(", ")}।`
+        : ` Matching stations: ${result.matches.map((match) => `${match.name} (${match.code})`).join(", ")}.`
+      : "";
+    return `${detail}${matches} ${bangla ? "অনুগ্রহ করে /trains বা /search দেখুন।" : "Please check /trains or /search."}`;
+  }
+
+  const from = result.from ? `${result.from.name} (${result.from.code})` : "origin";
+  const to = result.to ? `${result.to.name} (${result.to.code})` : "destination";
+  const date = result.journeyDate ?? "";
+
+  if (!result.trains || result.trains.length === 0) {
+    return bangla
+      ? `${from} → ${to} (${date}) এর জন্য কোনো পাবলিক সময়সূচি পাওয়া যায়নি। অনুগ্রহ করে /trains বা /search-এ অন্য তারিখ বা স্টেশন দেখুন।`
+      : `No public schedules were found for ${from} → ${to} on ${date}. Please check /trains or /search for another date or station pair.`;
+  }
+
+  const header = bangla
+    ? `যাচাইকৃত পাবলিক সময়সূচি: ${from} → ${to}, ${date}`
+    : `Verified public schedules for ${from} → ${to} on ${date}:`;
+
+  const lines = result.trains.map((train) => {
+    const departure =
+      formatDhakaDateTime(train.departureAt) ??
+      (bangla ? "সময় প্রকাশিত হয়নি" : "time not published");
+    const arrival =
+      formatDhakaDateTime(train.arrivalAt) ??
+      (bangla ? "সময় প্রকাশিত হয়নি" : "time not published");
+    const duration =
+      train.durationMinutes !== null
+        ? ` (${formatDuration(train.durationMinutes)})`
+        : "";
+    const fare = train.fare
+      ? `${train.fare.currency} ${train.fare.perPassenger}`
+      : bangla
+        ? "ভাড়া পাওয়া যায়নি"
+        : "fare unavailable";
+    const availability = formatAvailability(train.availability, bangla);
+    const status =
+      train.scheduleStatus !== "SCHEDULED" ? ` · ${train.scheduleStatus}` : "";
+
+    return bangla
+      ? `- ${train.train} (${train.trainCode}): ${departure} → ${arrival}${duration}; ভাড়া ${fare}; ${availability}${status}`
+      : `- ${train.train} (${train.trainCode}): ${departure} → ${arrival}${duration}; fare ${fare}; ${availability}${status}`;
+  });
+
+  return [
+    header,
+    ...lines,
+    bangla
+      ? "এটি শুধু পড়ার জন্য পাবলিক তথ্য। বিস্তারিত ও বুকিংয়ের জন্য /trains বা /search দেখুন।"
+      : "These are read-only public results. Open /trains or /search for full details and booking.",
+  ].join("\n");
+}
+
+async function searchTrains(args: unknown): Promise<RailwayLookupResult> {
   const parsed = searchTrainsArgsSchema.safeParse(args);
   if (!parsed.success) {
     return {
@@ -388,7 +599,7 @@ async function searchTrains(args: unknown): Promise<Record<string, unknown>> {
 /** Only this whitelisted read-only function can ever execute. */
 async function executeRailwayFunction(
   call: GeminiFunctionCall,
-): Promise<Record<string, unknown>> {
+): Promise<RailwayLookupResult> {
   if (call.name !== "search_trains") {
     return { ok: false, error: "Unsupported function." };
   }
@@ -436,7 +647,7 @@ async function generateGeminiReply(
     maxOutputTokens: 2048,
   };
 
-  function buildBody(turns: GeminiTurn[], withTools: boolean): string {
+  function buildBody(turns: GeminiTurn[]): string {
     return JSON.stringify({
       system_instruction: {
         parts: [
@@ -448,9 +659,7 @@ async function generateGeminiReply(
         ],
       },
       contents: turns,
-      ...(withTools
-        ? { tools: [{ functionDeclarations: RAILWAY_FUNCTION_DECLARATIONS }] }
-        : {}),
+      tools: [{ functionDeclarations: RAILWAY_FUNCTION_DECLARATIONS }],
       generationConfig,
     });
   }
@@ -459,7 +668,7 @@ async function generateGeminiReply(
     await sendGeminiRequest(url, {
       method: "POST",
       headers,
-      body: buildBody(contents, true),
+      body: buildBody(contents),
       cache: "no-store",
     }),
   );
@@ -478,34 +687,12 @@ async function generateGeminiReply(
 
   const functionResult = await executeRailwayFunction(call);
 
-  const followUpPayload = await readGeminiResponse(
-    await sendGeminiRequest(url, {
-      method: "POST",
-      headers,
-      body: buildBody(
-        [
-          ...contents,
-          { role: "model", parts: [{ functionCall: call }] },
-          {
-            role: "user",
-            parts: [
-              {
-                functionResponse: {
-                  name: call.name,
-                  response: functionResult,
-                },
-              },
-            ],
-          },
-        ],
-        // The second call must produce a text answer, not another tool call.
-        false,
-      ),
-      cache: "no-store",
-    }),
+  // The app renders verified lookup data itself. The model never gets a second
+  // chance to restate or embellish railway times, fares or seat counts.
+  return formatRailwayLookupResult(
+    functionResult,
+    detectChatLanguage(messages[messages.length - 1]?.content ?? ""),
   );
-
-  return replyFromPayload(followUpPayload);
 }
 
 export interface ChatReplyResult {

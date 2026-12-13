@@ -26,6 +26,15 @@ describe("permission matrix integrity", () => {
       expect(hasPermission(role, PERMISSIONS.SYSTEM_MANAGE)).toBe(false);
     }
   });
+
+  it("grants analytics only to ADMIN and SUPER_ADMIN", () => {
+    expect(hasPermission(ROLES.ADMIN, PERMISSIONS.ANALYTICS_READ_ALL)).toBe(true);
+    expect(hasPermission(ROLES.SUPER_ADMIN, PERMISSIONS.ANALYTICS_READ_ALL)).toBe(true);
+
+    for (const role of [ROLES.PASSENGER, ROLES.STATION_MANAGER, ROLES.TICKET_CHECKER]) {
+      expect(hasPermission(role, PERMISSIONS.ANALYTICS_READ_ALL)).toBe(false);
+    }
+  });
 });
 
 describe("PASSENGER permissions", () => {

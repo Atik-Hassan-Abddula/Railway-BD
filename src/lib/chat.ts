@@ -68,6 +68,77 @@ export function containsSensitiveChatData(value: string): boolean {
   return SENSITIVE_CHAT_PATTERNS.some((pattern) => pattern.test(value));
 }
 
+/** Machine-readable chat error codes shared by the route, service and widget. */
+export const CHAT_ERROR_CODES = {
+  APP_RATE_LIMITED: "CHAT_RATE_LIMITED",
+  GEMINI_QUOTA_EXHAUSTED: "GEMINI_QUOTA_EXHAUSTED",
+} as const;
+
+const BANGLA_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+
+export function toBanglaDigits(value: string | number): string {
+  return String(value).replace(/\d/g, (digit) => BANGLA_DIGITS[Number(digit)]);
+}
+
+function normalizeDelaySeconds(seconds?: number | null): number | null {
+  if (seconds === undefined || seconds === null) return null;
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return Math.max(1, Math.round(seconds));
+}
+
+/** English retry duration, or null when no real delay is known. */
+export function formatRetryDelay(seconds?: number | null): string | null {
+  const total = normalizeDelaySeconds(seconds);
+  if (total === null) return null;
+
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainingSeconds = total % 60;
+
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m`;
+  return `${remainingSeconds}s`;
+}
+
+/** Bangla retry duration, or null when no real delay is known. */
+export function formatRetryDelayBangla(seconds?: number | null): string | null {
+  const total = normalizeDelaySeconds(seconds);
+  if (total === null) return null;
+
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainingSeconds = total % 60;
+
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${toBanglaDigits(days)} দিন`);
+  if (hours > 0) parts.push(`${toBanglaDigits(hours)} ঘণ্টা`);
+  if (minutes > 0) parts.push(`${toBanglaDigits(minutes)} মিনিট`);
+  if (parts.length === 0) parts.push(`${toBanglaDigits(remainingSeconds)} সেকেন্ড`);
+
+  return parts.join(" ");
+}
+
+/** Gemini quota message. A time is shown only when the upstream supplied one. */
+export function geminiQuotaMessage(seconds?: number | null): string {
+  const english = formatRetryDelay(seconds);
+  const bangla = formatRetryDelayBangla(seconds);
+
+  if (english && bangla) {
+    return `The free Gemini quota is exhausted. Please try again in ${english}. / বিনামূল্যের Gemini কোটা শেষ। ${bangla} পরে আবার চেষ্টা করুন।`;
+  }
+
+  return "The free Gemini quota is exhausted. Please try again later. / বিনামূল্যের Gemini কোটা শেষ। কিছুক্ষণ পর আবার চেষ্টা করুন।";
+}
+
+/** Application-level message flood message, separate from Gemini quota. */
+export function chatRateLimitMessage(seconds: number): string {
+  const delay = normalizeDelaySeconds(seconds) ?? 1;
+  return `Too many chat messages. Please try again in ${formatRetryDelay(delay)}. / অনেকগুলো বার্তা পাঠানো হয়েছে। ${formatRetryDelayBangla(delay)} পরে আবার চেষ্টা করুন।`;
+}
+
 /**
  * Keeps the most recent messages. The server validates the same limits, so the
  * client can never widen them.

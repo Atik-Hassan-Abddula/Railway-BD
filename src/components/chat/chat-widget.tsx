@@ -13,6 +13,7 @@ import {
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
   CHAT_CLIENT_HISTORY_MESSAGES,
+  CHAT_ERROR_CODES,
   CHAT_MAX_MESSAGE_LENGTH,
   SENSITIVE_CHAT_DATA_MESSAGE,
   containsSensitiveChatData,
@@ -91,8 +92,16 @@ const WELCOME_BN =
 
 function friendlyError(error: unknown): string {
   if (error instanceof ApiClientError) {
+    // The server already separates app flooding from Gemini quota and
+    // includes a real retry delay only when upstream supplied one.
+    if (
+      error.code === CHAT_ERROR_CODES.APP_RATE_LIMITED ||
+      error.code === CHAT_ERROR_CODES.GEMINI_QUOTA_EXHAUSTED
+    ) {
+      return error.message;
+    }
     if (error.status === 429) {
-      return "The free Gemini quota is busy right now. Please wait and retry. / একটু পর আবার চেষ্টা করুন।";
+      return "Too many requests. Please wait and retry. / একটু পর আবার চেষ্টা করুন।";
     }
     if (error.status === 400) {
       return error.message.includes("personal details")

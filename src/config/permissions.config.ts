@@ -47,6 +47,9 @@ export const PERMISSIONS = {
 
   NOTIFICATION_READ_SELF: "notification:read:self",
 
+  /** Global booking and financial analytics. Never granted to station roles. */
+  ANALYTICS_READ_ALL: "analytics:read:all",
+
   AUDIT_READ: "audit:read",
   SYSTEM_MANAGE: "system:manage",
 } as const;
@@ -96,6 +99,7 @@ const ADMIN_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.BOOKING_MANAGE,
   PERMISSIONS.PAYMENT_MANAGE,
   PERMISSIONS.REFUND_MANAGE,
+  PERMISSIONS.ANALYTICS_READ_ALL,
   PERMISSIONS.AUDIT_READ,
   PERMISSIONS.INVENTORY_READ,
   PERMISSIONS.INVENTORY_MANAGE,

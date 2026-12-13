@@ -62,14 +62,14 @@ const TO_STATION_ID = "64b7f0c2a1b2c3d4e5f60719";
 
 let requestCounter = 0;
 
-function chatRequest(body: unknown): NextRequest {
+function chatRequest(body: unknown, ip?: string): NextRequest {
   requestCounter += 1;
   return new NextRequest("http://localhost/api/v1/chat", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       // Unique key per request so the in-memory limiter never leaks between tests.
-      "x-forwarded-for": `test-client-${requestCounter}`,
+      "x-forwarded-for": ip ?? `test-client-${requestCounter}`,
     },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
@@ -97,6 +97,40 @@ function geminiFunctionCall(
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
+}
+
+function publicScheduleItem(overrides: Record<string, unknown> = {}) {
+  return {
+    scheduleId: "schedule-1",
+    train: {
+      _id: "train-1",
+      name: "Suborno Express",
+      code: "SUBORNO",
+      trainType: "INTERCITY",
+    },
+    route: { _id: "route-1", name: "Dhaka - Chattogram", code: "DAC-CTG" },
+    journeyDate: "2030-01-01",
+    from: {
+      station: { _id: FROM_STATION_ID, name: "Dhaka", code: "DAC" },
+      sequence: 1,
+      departureAt: "2030-01-01T04:00:00.000Z",
+    },
+    to: {
+      station: { _id: TO_STATION_ID, name: "Chattogram", code: "CTG" },
+      sequence: 2,
+      arrivalAt: "2030-01-01T10:00:00.000Z",
+    },
+    durationMinutes: 360,
+    fare: { perPassenger: 450, currency: "BDT" },
+    availability: {
+      scope: "WHOLE_JOURNEY",
+      status: "AVAILABLE",
+      totalSeats: 80,
+      availableSeats: 12,
+    },
+    scheduleStatus: "SCHEDULED",
+    ...overrides,
+  };
 }
 
 beforeEach(() => {
@@ -215,12 +249,70 @@ describe("chat route", () => {
 
     expect(response.status).toBe(429);
     const body = await response.json();
-    expect(body.error.code).toBe("TOO_MANY_REQUESTS");
+    expect(body.error.code).toBe("GEMINI_QUOTA_EXHAUSTED");
     expect(body.error.message).toMatch(/free Gemini quota/i);
+    expect(body.error.message).toMatch(/বিনামূল্যের Gemini কোটা/);
+    // No retry time is invented when upstream did not provide one.
+    expect(body.error.message).not.toMatch(/\d+h\b/);
     expect(body.error.message).not.toContain("test-only-key");
     // Exactly one model call: no paid or alternate-model retry.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toContain("gemini-3.8-flash");
+  });
+
+  it("preserves and formats a Gemini retry delay safely", async () => {
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                details: [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                    retryDelay: "5400s",
+                  },
+                ],
+              },
+            }),
+            { status: 429 },
+          ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(429);
+    const body = await response.json();
+    expect(body.error.code).toBe("GEMINI_QUOTA_EXHAUSTED");
+    expect(body.error.details).toEqual({ retryAfterSeconds: 5400 });
+    expect(body.error.message).toMatch(/1h 30m/);
+    expect(body.error.message).toMatch(/১ ঘণ্টা ৩০ মিনিট/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes the application's own rate limit from Gemini quota", async () => {
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async () => geminiReply("ok"),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    let lastResponse: Response | undefined;
+    for (let index = 0; index < 13; index += 1) {
+      lastResponse = await POST(
+        chatRequest({ messages: VALID_MESSAGES }, "local-limit-client"),
+      );
+    }
+
+    expect(lastResponse?.status).toBe(429);
+    const body = await lastResponse?.json();
+    expect(body.error.code).toBe("CHAT_RATE_LIMITED");
+    expect(body.error.message).toMatch(/Too many chat messages/i);
+    expect(body.error.message).toMatch(/অনেকগুলো বার্তা/);
+    expect(body.error.message).not.toMatch(/Gemini/i);
+    expect(body.error.details.retryAfterSeconds).toBeGreaterThan(0);
+    expect(fetchMock).toHaveBeenCalledTimes(12);
   });
 
   it("returns a clear 503 when the configured model is unavailable", async () => {
@@ -482,7 +574,12 @@ describe("chat route", () => {
 
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.data.reply).toBe("Suborno Express is available.");
+    expect(body.data.reply).toContain("Verified public schedules");
+    expect(body.data.reply).toContain("Suborno Express (SUBORNO)");
+    expect(body.data.reply).toContain("BDT 450");
+    expect(body.data.reply).toContain("12 of 80 seats available (whole journey)");
+    expect(body.data.reply).toContain("/trains");
+    expect(body.data.reply).toContain("/search");
 
     expect(listStationsMock).toHaveBeenNthCalledWith(1, {
       page: 1,
@@ -496,21 +593,147 @@ describe("chat route", () => {
       page: 1,
       limit: 5,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The verified result is rendered locally; Gemini is not asked to restate it.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 
-    const followUp = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
-    expect(followUp).not.toHaveProperty("tools");
-    const functionResponse =
-      followUp.contents[followUp.contents.length - 1].parts[0].functionResponse;
-    expect(functionResponse.name).toBe("search_trains");
-    expect(functionResponse.response.ok).toBe(true);
-    expect(functionResponse.response.trains[0]).toMatchObject({
-      train: "Suborno Express",
-      trainCode: "SUBORNO",
-      fare: { perPassenger: 450, currency: "BDT" },
+  it("matches Bangla station names and replies in Bangla", async () => {
+    listStationsMock
+      .mockResolvedValueOnce({
+        items: [{ _id: FROM_STATION_ID, name: "ঢাকা", code: "DAC" }],
+        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
+      })
+      .mockResolvedValueOnce({
+        items: [{ _id: TO_STATION_ID, name: "চট্টগ্রাম", code: "CTG" }],
+        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
+      });
+    searchSchedulesMock.mockResolvedValue({
+      items: [],
+      meta: { page: 1, limit: 5, total: 0, totalPages: 0 },
     });
-    expect(functionResponse.response).not.toHaveProperty("passenger");
-    expect(functionResponse.response).not.toHaveProperty("booking");
+
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+    fetchMock.mockResolvedValueOnce(
+      geminiFunctionCall("search_trains", {
+        fromStation: "ঢাকা",
+        toStation: "চট্টগ্রাম",
+        date: "2030-01-01",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      chatRequest({
+        messages: [{ role: "user", content: "ঢাকা থেকে চট্টগ্রাম 2030-01-01" }],
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(searchSchedulesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromStationId: FROM_STATION_ID,
+        toStationId: TO_STATION_ID,
+      }),
+    );
+
+    const body = await response.json();
+    expect(body.data.reply).toMatch(/কোনো পাবলিক সময়সূচি পাওয়া যায়নি/);
+    expect(body.data.reply).toContain("/trains");
+  });
+
+  it("never guesses when a station name is ambiguous", async () => {
+    listStationsMock.mockResolvedValueOnce({
+      items: [
+        { _id: "station-1", name: "Chattogram", code: "CTG" },
+        { _id: "station-2", name: "Chattogram Court", code: "CTGC" },
+      ],
+      meta: { page: 1, limit: 8, total: 2, totalPages: 1 },
+    });
+
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+    fetchMock.mockResolvedValueOnce(
+      geminiFunctionCall("search_trains", {
+        fromStation: "Chatt",
+        toStation: "Dhaka",
+        date: "2030-01-01",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      chatRequest({ messages: [{ role: "user", content: "Chatt to Dhaka" }] }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(listStationsMock).toHaveBeenCalledTimes(1);
+    expect(searchSchedulesMock).not.toHaveBeenCalled();
+
+    const body = await response.json();
+    expect(body.data.reply).toMatch(/ambiguous/i);
+    expect(body.data.reply).toContain("Chattogram (CTG)");
+    expect(body.data.reply).toContain("Chattogram Court (CTGC)");
+  });
+
+  it("marks unverified railway fields as unavailable", async () => {
+    listStationsMock
+      .mockResolvedValueOnce({
+        items: [{ _id: FROM_STATION_ID, name: "Dhaka", code: "DAC" }],
+        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
+      })
+      .mockResolvedValueOnce({
+        items: [{ _id: TO_STATION_ID, name: "Chattogram", code: "CTG" }],
+        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
+      });
+    searchSchedulesMock.mockResolvedValue({
+      items: [
+        publicScheduleItem({
+          from: {
+            station: { _id: FROM_STATION_ID, name: "Dhaka", code: "DAC" },
+            sequence: 1,
+            departureAt: null,
+          },
+          to: {
+            station: { _id: TO_STATION_ID, name: "Chattogram", code: "CTG" },
+            sequence: 2,
+            arrivalAt: null,
+          },
+          durationMinutes: null,
+          fare: null,
+          availability: {
+            scope: "WHOLE_JOURNEY",
+            status: "NOT_AVAILABLE",
+            totalSeats: null,
+            availableSeats: null,
+          },
+        }),
+      ],
+      meta: { page: 1, limit: 5, total: 1, totalPages: 1 },
+    });
+
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+    fetchMock.mockResolvedValueOnce(
+      geminiFunctionCall("search_trains", {
+        fromStation: "Dhaka",
+        toStation: "Chattogram",
+        date: "2030-01-01",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      chatRequest({ messages: [{ role: "user", content: "Dhaka to Chattogram" }] }),
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.reply).toContain("time not published");
+    expect(body.data.reply).toContain("fare unavailable");
+    expect(body.data.reply).toContain("Inventory not open");
+    expect(body.data.reply).toContain("/trains");
+    expect(body.data.reply).toContain("/search");
   });
 
   it("never executes a function outside the whitelist", async () => {

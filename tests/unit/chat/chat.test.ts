@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAT_CLIENT_HISTORY_MESSAGES,
+  CHAT_ERROR_CODES,
   CHAT_MAX_MESSAGE_LENGTH,
   CHAT_MAX_MESSAGES,
+  chatRateLimitMessage,
   containsSensitiveChatData,
+  formatRetryDelay,
+  formatRetryDelayBangla,
+  geminiQuotaMessage,
   toGeminiContents,
   trimChatHistory,
   type ChatMessage,
@@ -116,6 +121,32 @@ describe("containsSensitiveChatData", () => {
     "ট্রেনের সময়সূচি কীভাবে দেখব?",
   ])("allows ordinary conversation and travel questions: %s", (value) => {
     expect(containsSensitiveChatData(value)).toBe(false);
+  });
+});
+
+describe("retry messaging", () => {
+  it("formats delays only when a real value exists", () => {
+    expect(formatRetryDelay(5400)).toBe("1h 30m");
+    expect(formatRetryDelayBangla(5400)).toBe("১ ঘণ্টা ৩০ মিনিট");
+    expect(formatRetryDelay(null)).toBeNull();
+    expect(formatRetryDelayBangla(0)).toBeNull();
+    expect(formatRetryDelay(Number.NaN)).toBeNull();
+  });
+
+  it("keeps app rate limits separate from Gemini quota", () => {
+    expect(CHAT_ERROR_CODES.APP_RATE_LIMITED).not.toBe(
+      CHAT_ERROR_CODES.GEMINI_QUOTA_EXHAUSTED,
+    );
+
+    const appMessage = chatRateLimitMessage(30);
+    expect(appMessage).toContain("Too many chat messages");
+    expect(appMessage).toContain("অনেকগুলো বার্তা");
+    expect(appMessage).not.toMatch(/Gemini/);
+
+    const quotaMessage = geminiQuotaMessage(5400);
+    expect(quotaMessage).toMatch(/1h 30m/);
+    expect(quotaMessage).toMatch(/১ ঘণ্টা ৩০ মিনিট/);
+    expect(geminiQuotaMessage(null)).not.toMatch(/\d+h/);
   });
 });
 

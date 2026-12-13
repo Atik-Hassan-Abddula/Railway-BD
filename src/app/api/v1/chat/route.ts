@@ -1,7 +1,11 @@
 import type { NextRequest } from "next/server";
-import { ApiError, TooManyRequestsError } from "@/lib/api-error";
+import { ApiError } from "@/lib/api-error";
 import { apiSuccess, withApiHandler } from "@/lib/api-response";
-import { CHAT_REQUEST_MAX_BYTES } from "@/lib/chat";
+import {
+  CHAT_ERROR_CODES,
+  CHAT_REQUEST_MAX_BYTES,
+  chatRateLimitMessage,
+} from "@/lib/chat";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request";
 import { getCurrentUser } from "@/lib/session";
@@ -34,8 +38,11 @@ export const POST = withApiHandler(async (request: NextRequest) => {
 
   const rate = chatRateLimit(clientKey(request));
   if (!rate.allowed) {
-    throw new TooManyRequestsError(
-      `Too many chat messages. Please try again in ${rate.retryAfterSeconds} seconds.`,
+    throw new ApiError(
+      429,
+      CHAT_ERROR_CODES.APP_RATE_LIMITED,
+      chatRateLimitMessage(rate.retryAfterSeconds),
+      { retryAfterSeconds: rate.retryAfterSeconds },
     );
   }
 
