@@ -144,7 +144,20 @@ export interface AnalyticsClockOptions {
   now?: Date;
 }
 
-export interface AnalyticsRangeOptions extends AnalyticsClockOptions {
+/**
+ * Optional admin scope. Values are validated ObjectId strings coming from the
+ * service layer; passenger analytics never accepts these filters.
+ */
+export interface AnalyticsScopeOptions {
+  trainId?: string;
+  routeId?: string;
+}
+
+export interface AnalyticsAdminOptions extends AnalyticsClockOptions, AnalyticsScopeOptions {
+  range?: AnalyticsDateRange;
+}
+
+export interface AnalyticsRangeOptions extends AnalyticsClockOptions, AnalyticsScopeOptions {
   range?: AnalyticsDateRange;
 }
 
@@ -278,4 +291,42 @@ export interface PassengerJourneyHistory extends AnalyticsResultMeta {
   rows: PassengerJourneyHistoryRow[];
   /** True when more own bookings matched than the bounded page returned. */
   hasMore: boolean;
+}
+
+/**
+ * Display-safe API contracts. Each response has one top-level `asOf`; nested
+ * repository timestamps are removed by the analytics service.
+ */
+export interface AnalyticsRangeResponse {
+  /** Inclusive Asia/Dhaka calendar day, `YYYY-MM-DD`. */
+  from: string;
+  /** Inclusive Asia/Dhaka calendar day, `YYYY-MM-DD`. */
+  to: string;
+}
+
+export interface AdminAnalyticsResult {
+  asOf: Date;
+  /** Present only when the caller supplied an explicit bounded date range. */
+  range?: AnalyticsRangeResponse;
+  summary: Omit<AdminAnalyticsSummary, "asOf" | "paymentReconciliation">;
+  bookingStatusBreakdown: BookingStatusBreakdownRow[];
+  paymentStatusBreakdown: PaymentStatusBreakdownRow[];
+  dailyBookingCreationSeries: DailyBookingCreationPoint[];
+  dailyJourneySeries: DailyJourneyDatePoint[];
+  dailyPaidRevenueSeries: DailyPaidRevenuePoint[];
+  trainBreakdown: TrainBreakdownRow[];
+  routeBreakdown: RouteBreakdownRow[];
+  refundSummary: Omit<RefundSummary, "asOf">;
+  paymentReconciliation: PaymentReconciliationIndicators;
+}
+
+export interface PassengerAnalyticsResult {
+  asOf: Date;
+  /** Present only when the caller supplied an explicit bounded date range. */
+  range?: AnalyticsRangeResponse;
+  summary: Omit<PassengerAnalyticsSummary, "asOf">;
+  journeyHistory: {
+    rows: PassengerJourneyHistoryRow[];
+    hasMore: boolean;
+  };
 }

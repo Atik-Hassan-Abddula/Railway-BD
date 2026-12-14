@@ -541,6 +541,55 @@ describe("missing schedule and master data", () => {
   });
 });
 
+describe("admin train/route scope", () => {
+  const TRAIN_ID = "64b7f0c2a1b2c3d4e5f60718";
+  const ROUTE_ID = "64b7f0c2a1b2c3d4e5f60719";
+
+  it("filters booking aggregates by the schedule's train/route", async () => {
+    await analyticsRepository.getBookingStatusBreakdown({
+      trainId: TRAIN_ID,
+      routeId: ROUTE_ID,
+    });
+
+    const pipeline = getPipeline(bookingAggregateMock);
+    const scopeLookup = getLookups(pipeline)[0];
+    expect(scopeLookup).toMatchObject({
+      from: "schedules",
+      as: "__analyticsSchedule",
+    });
+
+    const serializedPipeline = serialized(pipeline);
+    expect(serializedPipeline).toContain("__analyticsSchedule.trainId");
+    expect(serializedPipeline).toContain("__analyticsSchedule.routeId");
+  });
+
+  it("filters payment aggregates through their booking and schedule", async () => {
+    await analyticsRepository.getPaymentStatusBreakdown({ trainId: TRAIN_ID });
+
+    const lookups = getLookups(getPipeline(paymentAggregateMock));
+    expect(lookups.map((lookup) => lookup.from)).toEqual(["bookings", "schedules"]);
+    expect(serialized(getPipeline(paymentAggregateMock))).toContain(
+      "__analyticsSchedule.trainId",
+    );
+  });
+
+  it("filters refund aggregates through their booking and schedule", async () => {
+    await analyticsRepository.getRefundSummary({ routeId: ROUTE_ID });
+
+    const lookups = getLookups(getPipeline(refundAggregateMock));
+    expect(lookups.map((lookup) => lookup.from)).toEqual(["bookings", "schedules"]);
+    expect(serialized(getPipeline(refundAggregateMock))).toContain(
+      "__analyticsSchedule.routeId",
+    );
+  });
+
+  it("does not add scope lookups when no scope is requested", async () => {
+    await analyticsRepository.getBookingStatusBreakdown();
+
+    expect(getLookups(getPipeline(bookingAggregateMock))).toEqual([]);
+  });
+});
+
 describe("bounded result sets", () => {
   it("clamps series, top-N and history limits", async () => {
     await analyticsRepository.getDailyBookingCreationSeries({ limit: 10_000 });

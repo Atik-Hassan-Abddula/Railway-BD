@@ -1,4 +1,4 @@
-import type { PipelineStage } from "mongoose";
+import { Types, type PipelineStage } from "mongoose";
 import { calculateNetCollected, classifyJourneyDate } from "@/lib/analytics";
 import { connectToDatabase } from "@/lib/mongodb";
 import { BookingModel } from "@/models/booking.model";
@@ -6,9 +6,11 @@ import { PaymentModel } from "@/models/payment.model";
 import { RefundModel } from "@/models/refund.model";
 import type {
   AdminAnalyticsSummary,
+  AnalyticsAdminOptions,
   AnalyticsClockOptions,
   AnalyticsDateRange,
   AnalyticsRangeOptions,
+  AnalyticsScopeOptions,
   AnalyticsSeriesOptions,
   AnalyticsTopNOptions,
   BookingStatusBreakdown,
@@ -58,6 +60,7 @@ const MAX_HISTORY_LIMIT = 100;
 
 /** Collection names are fixed by the existing models; no new collection. */
 const COLLECTIONS = {
+  bookings: "bookings",
   payments: "payments",
   schedules: "schedules",
   trains: "trains",
@@ -250,6 +253,110 @@ function requireOwnerId(userId: string): string {
   return userId;
 }
 
+const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
+
+interface ResolvedAnalyticsScope {
+  trainId?: Types.ObjectId;
+  routeId?: Types.ObjectId;
+}
+
+function resolveScopeObjectId(
+  value: string | undefined,
+  field: "trainId" | "routeId",
+): Types.ObjectId | undefined {
+  if (value === undefined) return undefined;
+  if (!OBJECT_ID_PATTERN.test(value)) {
+    throw new RangeError(`Analytics ${field} must be a valid ObjectId`);
+  }
+  return new Types.ObjectId(value);
+}
+
+function resolveAnalyticsScope(
+  scope?: AnalyticsScopeOptions,
+): ResolvedAnalyticsScope | null {
+  const trainId = resolveScopeObjectId(scope?.trainId, "trainId");
+  const routeId = resolveScopeObjectId(scope?.routeId, "routeId");
+  if (!trainId && !routeId) return null;
+  return { trainId, routeId };
+}
+
+function scheduleScopeMatch(scope: ResolvedAnalyticsScope): MongoFilter {
+  const match: MongoFilter = {};
+  if (scope.trainId) match["__analyticsSchedule.trainId"] = scope.trainId;
+  if (scope.routeId) match["__analyticsSchedule.routeId"] = scope.routeId;
+  return match;
+}
+
+/**
+ * Admin-only scope filter for booking pipelines. The schedule is joined only
+ * when a train/route filter is present, so unfiltered analytics keep their
+ * existing pipelines and index usage.
+ */
+function bookingScopeStages(scopeOptions?: AnalyticsScopeOptions): PipelineStage[] {
+  const scope = resolveAnalyticsScope(scopeOptions);
+  if (!scope) return [];
+
+  return [
+    {
+      $lookup: {
+        from: COLLECTIONS.schedules,
+        let: { scheduleId: "$scheduleId" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$scheduleId"] } } },
+          { $project: { _id: 0, trainId: 1, routeId: 1 } },
+          { $limit: 1 },
+        ],
+        as: "__analyticsSchedule",
+      },
+    },
+    { $unwind: { path: "$__analyticsSchedule", preserveNullAndEmptyArrays: true } },
+    { $match: scheduleScopeMatch(scope) },
+    { $project: { __analyticsSchedule: 0 } },
+  ];
+}
+
+/**
+ * Scope filter for payment/refund pipelines. Both collections reference their
+ * booking, which in turn references the schedule carrying trainId/routeId.
+ */
+function bookingLinkedScopeStages(
+  scopeOptions?: AnalyticsScopeOptions,
+): PipelineStage[] {
+  const scope = resolveAnalyticsScope(scopeOptions);
+  if (!scope) return [];
+
+  return [
+    {
+      $lookup: {
+        from: COLLECTIONS.bookings,
+        let: { bookingId: "$bookingId" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$bookingId"] } } },
+          { $project: { _id: 0, scheduleId: 1 } },
+          { $limit: 1 },
+        ],
+        as: "__analyticsBooking",
+      },
+    },
+    { $unwind: { path: "$__analyticsBooking", preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
+        from: COLLECTIONS.schedules,
+        let: { scheduleId: "$__analyticsBooking.scheduleId" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$scheduleId"] } } },
+          { $project: { _id: 0, trainId: 1, routeId: 1 } },
+          { $limit: 1 },
+        ],
+        as: "__analyticsSchedule",
+      },
+    },
+    { $unwind: { path: "$__analyticsSchedule", preserveNullAndEmptyArrays: true } },
+    { $match: scheduleScopeMatch(scope) },
+    { $project: { __analyticsBooking: 0, __analyticsSchedule: 0 } },
+  ];
+}
+
 function dateKeyExpression(field: string): Record<string, unknown> {
   return {
     $dateToString: {
@@ -336,14 +443,20 @@ function topNBreakdownTail(
   ];
 }
 
-function bookingSummaryPipeline(ownerId?: string): PipelineStage[] {
+function bookingSummaryPipeline(
+  ownerId?: string,
+  scope?: AnalyticsScopeOptions,
+  range?: AnalyticsDateRange,
+): PipelineStage[] {
   const match = mergeFilters(
     validBookingFilter(),
     ownerId ? { userId: ownerId } : {},
+    rangeFilter("createdAt", range),
   );
 
   return [
     { $match: match },
+    ...bookingScopeStages(scope),
     {
       $project: {
         status: 1,
@@ -375,10 +488,16 @@ function bookingSummaryPipeline(ownerId?: string): PipelineStage[] {
  * helper: valid creation, PENDING, not marked PAID, not expired, and no PAID
  * payment. The anti-join uses `$limit: 1`, so a booking cannot be duplicated.
  */
-function pendingPaymentPipeline(now: Date, ownerId?: string): PipelineStage[] {
+function pendingPaymentPipeline(
+  now: Date,
+  ownerId?: string,
+  scope?: AnalyticsScopeOptions,
+  range?: AnalyticsDateRange,
+): PipelineStage[] {
   const match = mergeFilters(
     validBookingFilter(),
     ownerId ? { userId: ownerId } : {},
+    rangeFilter("createdAt", range),
     {
       status: "PENDING",
       paymentStatus: { $ne: "PAID" },
@@ -400,6 +519,7 @@ function pendingPaymentPipeline(now: Date, ownerId?: string): PipelineStage[] {
 
   return [
     { $match: match },
+    ...bookingScopeStages(scope),
     { $project: { totalAmount: { $ifNull: ["$totalAmount", 0] } } },
     {
       $lookup: {
@@ -428,14 +548,20 @@ function pendingPaymentPipeline(now: Date, ownerId?: string): PipelineStage[] {
  * One pass over BDT payments. A PAID payment counts even when appliedAt is
  * missing; the reconciliation buckets are overlapping and must not be summed.
  */
-function paymentMetricsPipeline(ownerId?: string): PipelineStage[] {
+function paymentMetricsPipeline(
+  ownerId?: string,
+  scope?: AnalyticsScopeOptions,
+  range?: AnalyticsDateRange,
+): PipelineStage[] {
   const match = mergeFilters(
     bdtCurrencyFilter(),
     ownerId ? { userId: ownerId } : {},
+    rangeFilter("createdAt", range),
   );
 
   return [
     { $match: match },
+    ...bookingLinkedScopeStages(scope),
     {
       $project: {
         status: 1,
@@ -549,6 +675,7 @@ function paidPaymentTotalsPipeline(ownerId: string): PipelineStage[] {
 function refundSummaryPipeline(
   range?: AnalyticsDateRange,
   ownerId?: string,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   return [
     {
@@ -557,6 +684,7 @@ function refundSummaryPipeline(
         rangeFilter("createdAt", range),
       ),
     },
+    ...bookingLinkedScopeStages(scope),
     { $project: { status: 1, amount: { $ifNull: ["$amount", 0] } } },
     {
       $group: {
@@ -588,7 +716,10 @@ function refundSummaryPipeline(
   ];
 }
 
-function bookingStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineStage[] {
+function bookingStatusBreakdownPipeline(
+  range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
+): PipelineStage[] {
   return [
     {
       $match: mergeFilters(
@@ -596,6 +727,7 @@ function bookingStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineSta
         rangeFilter("createdAt", range),
       ),
     },
+    ...bookingScopeStages(scope),
     { $project: bookingMetricProjection() },
     {
       $group: {
@@ -618,7 +750,10 @@ function bookingStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineSta
   ];
 }
 
-function paymentStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineStage[] {
+function paymentStatusBreakdownPipeline(
+  range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
+): PipelineStage[] {
   return [
     {
       $match: mergeFilters(
@@ -626,6 +761,7 @@ function paymentStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineSta
         rangeFilter("createdAt", range),
       ),
     },
+    ...bookingLinkedScopeStages(scope),
     { $project: { status: 1, amount: { $ifNull: ["$amount", 0] } } },
     {
       $group: {
@@ -649,6 +785,7 @@ function paymentStatusBreakdownPipeline(range?: AnalyticsDateRange): PipelineSta
 function dailyBookingCreationPipeline(
   limit: number,
   range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   return [
     {
@@ -657,6 +794,7 @@ function dailyBookingCreationPipeline(
         rangeFilter("createdAt", range),
       ),
     },
+    ...bookingScopeStages(scope),
     { $project: bookingMetricProjection() },
     {
       $group: {
@@ -677,6 +815,7 @@ function dailyBookingCreationPipeline(
 function dailyJourneyDatePipeline(
   limit: number,
   range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   return [
     {
@@ -685,6 +824,7 @@ function dailyJourneyDatePipeline(
         rangeFilter("journeyDate", range),
       ),
     },
+    ...bookingScopeStages(scope),
     {
       $project: {
         journeyDate: 1,
@@ -716,6 +856,7 @@ function dailyJourneyDatePipeline(
 function dailyPaidRevenuePipeline(
   limit: number,
   range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   let paidAtFilter: MongoFilter = {};
   if (range?.from || range?.to) {
@@ -734,6 +875,7 @@ function dailyPaidRevenuePipeline(
         paidAtFilter,
       ),
     },
+    ...bookingLinkedScopeStages(scope),
     { $project: { paidAt: 1, amount: { $ifNull: ["$amount", 0] } } },
     {
       $group: {
@@ -749,6 +891,7 @@ function dailyPaidRevenuePipeline(
 function trainBreakdownPipeline(
   limit: number,
   range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   return [
     {
@@ -757,6 +900,7 @@ function trainBreakdownPipeline(
         rangeFilter("journeyDate", range),
       ),
     },
+    ...bookingScopeStages(scope),
     { $project: bookingMetricProjection(true) },
     {
       $lookup: {
@@ -809,6 +953,7 @@ function trainBreakdownPipeline(
 function routeBreakdownPipeline(
   limit: number,
   range?: AnalyticsDateRange,
+  scope?: AnalyticsScopeOptions,
 ): PipelineStage[] {
   return [
     {
@@ -817,6 +962,7 @@ function routeBreakdownPipeline(
         rangeFilter("journeyDate", range),
       ),
     },
+    ...bookingScopeStages(scope),
     { $project: bookingMetricProjection(true) },
     {
       $lookup: {
@@ -1068,18 +1214,30 @@ function mapJourneyHistoryRow(
 }
 
 export const analyticsRepository = {
-  /** Admin snapshot. All amounts are BDT; net = PAID captures - PROCESSED refunds. */
+  /**
+   * Admin snapshot. All amounts are BDT; net = PAID captures - PROCESSED
+   * refunds. `range` filters booking/payment/refund createdAt, while the daily
+   * revenue series intentionally groups capture time (`paidAt`).
+   */
   async getAdminSummary(
-    options: AnalyticsClockOptions = {},
+    options: AnalyticsAdminOptions = {},
   ): Promise<AdminAnalyticsSummary> {
     await connectToDatabase();
     const asOf = resolveAsOf(options.now);
 
     const [bookingRows, pendingRows, paymentRows, refundRows] = await Promise.all([
-      BookingModel.aggregate<RawBookingSummaryRow>(bookingSummaryPipeline()),
-      BookingModel.aggregate<RawPendingPaymentRow>(pendingPaymentPipeline(asOf)),
-      PaymentModel.aggregate<RawPaymentMetricsRow>(paymentMetricsPipeline()),
-      RefundModel.aggregate<RawRefundSummaryRow>(refundSummaryPipeline()),
+      BookingModel.aggregate<RawBookingSummaryRow>(
+        bookingSummaryPipeline(undefined, options, options.range),
+      ),
+      BookingModel.aggregate<RawPendingPaymentRow>(
+        pendingPaymentPipeline(asOf, undefined, options, options.range),
+      ),
+      PaymentModel.aggregate<RawPaymentMetricsRow>(
+        paymentMetricsPipeline(undefined, options, options.range),
+      ),
+      RefundModel.aggregate<RawRefundSummaryRow>(
+        refundSummaryPipeline(options.range, undefined, options),
+      ),
     ]);
 
     const booking = firstRow(bookingRows);
@@ -1124,7 +1282,7 @@ export const analyticsRepository = {
     await connectToDatabase();
     const asOf = resolveAsOf(options.now);
     const rows = await BookingModel.aggregate<RawRow>(
-      bookingStatusBreakdownPipeline(options.range),
+      bookingStatusBreakdownPipeline(options.range, options),
     );
 
     return { asOf, rows: mapBookingStatusRows(rows) };
@@ -1140,7 +1298,7 @@ export const analyticsRepository = {
     await connectToDatabase();
     const asOf = resolveAsOf(options.now);
     const rows = await PaymentModel.aggregate<RawRow>(
-      paymentStatusBreakdownPipeline(options.range),
+      paymentStatusBreakdownPipeline(options.range, options),
     );
 
     return { asOf, rows: mapPaymentStatusRows(rows) };
@@ -1161,7 +1319,7 @@ export const analyticsRepository = {
       MAX_SERIES_POINTS,
     );
     const rows = await BookingModel.aggregate<RawDateBucketRow>(
-      dailyBookingCreationPipeline(limit, options.range),
+      dailyBookingCreationPipeline(limit, options.range, options),
     );
 
     return { asOf, points: mapDailyBookingPoints(rows) };
@@ -1182,7 +1340,7 @@ export const analyticsRepository = {
       MAX_SERIES_POINTS,
     );
     const rows = await BookingModel.aggregate<RawDateBucketRow>(
-      dailyJourneyDatePipeline(limit, options.range),
+      dailyJourneyDatePipeline(limit, options.range, options),
     );
 
     return { asOf, points: mapDailyJourneyPoints(rows) };
@@ -1203,7 +1361,7 @@ export const analyticsRepository = {
       MAX_SERIES_POINTS,
     );
     const rows = await PaymentModel.aggregate<RawDateBucketRow>(
-      dailyPaidRevenuePipeline(limit, options.range),
+      dailyPaidRevenuePipeline(limit, options.range, options),
     );
 
     return { asOf, points: mapDailyRevenuePoints(rows) };
@@ -1221,7 +1379,7 @@ export const analyticsRepository = {
     const asOf = resolveAsOf(options.now);
     const limit = resolveLimit(options.limit, DEFAULT_TOP_N, MAX_TOP_N);
     const rows = await BookingModel.aggregate<RawBreakdownRow>(
-      trainBreakdownPipeline(limit, options.range),
+      trainBreakdownPipeline(limit, options.range, options),
     );
 
     return { asOf, rows: mapTrainRows(rows) };
@@ -1239,7 +1397,7 @@ export const analyticsRepository = {
     const asOf = resolveAsOf(options.now);
     const limit = resolveLimit(options.limit, DEFAULT_TOP_N, MAX_TOP_N);
     const rows = await BookingModel.aggregate<RawBreakdownRow>(
-      routeBreakdownPipeline(limit, options.range),
+      routeBreakdownPipeline(limit, options.range, options),
     );
 
     return { asOf, rows: mapRouteRows(rows) };
@@ -1256,7 +1414,7 @@ export const analyticsRepository = {
     await connectToDatabase();
     const asOf = resolveAsOf(options.now);
     const rows = await RefundModel.aggregate<RawRefundSummaryRow>(
-      refundSummaryPipeline(options.range),
+      refundSummaryPipeline(options.range, undefined, options),
     );
 
     return { asOf, ...mapRefundSummary(firstRow(rows)) };
@@ -1267,15 +1425,23 @@ export const analyticsRepository = {
    * independently instead of adding them into one total.
    */
   async getPaymentReconciliation(
-    options: AnalyticsClockOptions = {},
+    options: AnalyticsAdminOptions = {},
   ): Promise<PaymentReconciliationResult> {
     await connectToDatabase();
     const asOf = resolveAsOf(options.now);
 
     const [paymentRows, reviewRows] = await Promise.all([
-      PaymentModel.aggregate<RawPaymentMetricsRow>(paymentMetricsPipeline()),
+      PaymentModel.aggregate<RawPaymentMetricsRow>(
+        paymentMetricsPipeline(undefined, options, options.range),
+      ),
       BookingModel.aggregate<{ count?: unknown }>([
-        { $match: { status: "PAYMENT_REVIEW" } },
+        {
+          $match: mergeFilters(
+            { status: "PAYMENT_REVIEW" },
+            rangeFilter("createdAt", options.range),
+          ),
+        },
+        ...bookingScopeStages(options),
         { $count: "count" },
       ]),
     ]);
