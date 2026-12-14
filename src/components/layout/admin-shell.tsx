@@ -10,6 +10,7 @@ import type { AdminNavIcon, AdminNavItem } from "@/lib/admin-nav";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import {
+  AnalyticsIcon,
   CalendarIcon,
   CloseIcon,
   CoachIcon,
@@ -36,6 +37,7 @@ export interface AdminShellProps {
 
 function NavIcon({ icon }: { icon: AdminNavIcon }) {
   const className = "h-5 w-5 shrink-0";
+  if (icon === "analytics") return <AnalyticsIcon className={className} />;
   if (icon === "coach") return <CoachIcon className={className} />;
   if (icon === "station") return <StationIcon className={className} />;
   if (icon === "route") return <RouteIcon className={className} />;

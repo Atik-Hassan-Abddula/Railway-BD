@@ -32,6 +32,19 @@ export function DashboardIcon(props: IconProps) {
   );
 }
 
+export function AnalyticsIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 4v16h16" />
+      <path d="M7 15l4-4 3 2 4-6" />
+      <circle cx="7" cy="15" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="11" cy="11" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="14" cy="13" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="7" r="0.7" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
 export function TrainIcon(props: IconProps) {
   return (
     <Icon {...props}>
