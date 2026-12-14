@@ -21,6 +21,8 @@ import {
   type ChatMessage,
   type ChatRole,
 } from "@/lib/chat";
+
+const CHAT_REQUEST_TIMEOUT_MS = 35_000;
 import { cn } from "@/lib/cn";
 import { CloseIcon, PlusIcon, TrainIcon, TrashIcon } from "@/components/ui/icons";
 
@@ -112,7 +114,13 @@ function friendlyError(error: unknown): string {
       return "That message is too long or invalid. Please shorten it and retry.";
     }
     if (error.status === 503) {
-      return "The assistant is unavailable right now. Please retry in a moment.";
+      return (
+        error.message ||
+        "The assistant is temporarily unavailable. Please try again in a moment. / সহকারী সাময়িকভাবে উপলব্ধ নেই। একটু পরে আবার চেষ্টা করুন।"
+      );
+    }
+    if (error.code === "TIMEOUT_ERROR") {
+      return error.message;
     }
     if (error.status === 0) {
       return "Could not reach the assistant. Check your connection and retry.";
@@ -319,10 +327,14 @@ export function ChatWidget({ signedIn = false }: ChatWidgetProps) {
           ? [lastMessage]
           : trimChatHistory(history, CHAT_CLIENT_HISTORY_MESSAGES);
 
-      const result = await apiClient.post<ChatReply>("/api/v1/chat", {
-        messages: payloadMessages,
-        ...(conversationId ? { conversationId } : {}),
-      });
+      const result = await apiClient.post<ChatReply>(
+        "/api/v1/chat",
+        {
+          messages: payloadMessages,
+          ...(conversationId ? { conversationId } : {}),
+        },
+        { timeoutMs: CHAT_REQUEST_TIMEOUT_MS },
+      );
 
       if (result.data.conversationId) setConversationId(result.data.conversationId);
       if (result.data.saved === false) {

@@ -114,6 +114,35 @@ describe("apiClient", () => {
     expect(init?.method).toBe("POST");
     expect(init?.headers).toMatchObject({ "Idempotency-Key": "key-12345678" });
   });
+
+  it("maps an explicit request timeout to a safe timeout error", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const error = new Error("Aborted");
+              error.name = "AbortError";
+              reject(error);
+            });
+          }),
+      ),
+    );
+
+    const pending = apiClient.post("/api/v1/chat", { messages: [] }, { timeoutMs: 35_000 });
+    const rejection = expect(pending).rejects.toMatchObject({
+      name: "ApiClientError",
+      status: 0,
+      code: "TIMEOUT_ERROR",
+      message: expect.stringMatching(/too long|সময়/i),
+    });
+    await vi.advanceTimersByTimeAsync(35_000);
+
+    await rejection;
+    vi.useRealTimers();
+  });
 });
 
 describe("getFieldErrors", () => {

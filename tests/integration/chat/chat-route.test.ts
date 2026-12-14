@@ -54,6 +54,7 @@ vi.mock("@/services/chat-memory.service", () => ({
 
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/v1/chat/route";
+import { logger } from "@/lib/logger";
 
 const VALID_MESSAGES = [{ role: "user", content: "How do I book a ticket?" }];
 
@@ -396,27 +397,28 @@ describe("chat route", () => {
 
   it("handles a request timeout", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        (_input: RequestInfo | URL, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () => {
-              const error = new Error("Aborted");
-              error.name = "AbortError";
-              reject(error);
-            });
-          }),
-      ),
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            const error = new Error("Aborted");
+            error.name = "AbortError";
+            reject(error);
+          });
+        }),
     );
+    vi.stubGlobal("fetch", fetchMock);
 
     const pending = POST(chatRequest({ messages: VALID_MESSAGES }));
-    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(20_000);
     const response = await pending;
 
     expect(response.status).toBe(503);
     const body = await response.json();
+    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
     expect(body.error.message).toMatch(/too long/i);
+    // Local timeout is not retried as a transient HTTP 503 response.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("handles an invalid upstream response", async () => {
@@ -430,6 +432,52 @@ describe("chat route", () => {
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body.error.message).toMatch(/invalid response/i);
+  });
+
+  it("skips transient retry when overall deadline budget is exhausted", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+    fetchMock.mockImplementationOnce(async () => {
+      // Simulate a fast transient 503 response but little overall budget left.
+      vi.setSystemTime(new Date("2026-01-01T00:00:28Z"));
+      return new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(body.error.message).toMatch(/temporarily busy/i);
+    // No second attempt: remaining budget cannot cover retry delay + attempt.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps transient 502 unavailable to a safe bilingual 503", async () => {
+    const fetchMock =
+      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async () =>
+          new Response(
+            JSON.stringify({ error: { status: "UNAVAILABLE", message: "upstream detail" } }),
+            { status: 502 },
+          ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(body.error.message).toMatch(/temporarily busy/i);
+    expect(body.error.message).toMatch(/সাময়িকভাবে ব্যস্ত/);
+    expect(body.error.message).not.toContain("upstream detail");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("retries the same model once after a transient 503", async () => {
@@ -454,7 +502,13 @@ describe("chat route", () => {
   it("returns 503 after the transient retry is exhausted", async () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
-        async () => new Response("{}", { status: 503 }),
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { status: "UNAVAILABLE", message: "high demand secret-detail" },
+            }),
+            { status: 503 },
+          ),
       );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -462,7 +516,12 @@ describe("chat route", () => {
 
     expect(response.status).toBe(503);
     const body = await response.json();
-    expect(body.error.message).toMatch(/busy/i);
+    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(body.error.message).toMatch(/temporarily busy/i);
+    expect(body.error.message).toMatch(/সাময়িকভাবে ব্যস্ত/);
+    expect(body.error.message).not.toMatch(/Gemini quota/i);
+    expect(body.error.message).not.toContain("secret-detail");
+    expect(body.error.message).not.toContain("UNAVAILABLE");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -936,6 +995,152 @@ const GENERAL_MESSAGES = [
   "আমি কীভাবে ট্রেনের টিকিট বুক করব?",
   "How can I find train schedules?",
 ];
+
+describe("chat diagnostics logging", () => {
+  it("logs a local timeout as a sanitized classification", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            const error = new Error("Aborted");
+            error.name = "AbortError";
+            reject(error);
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = POST(chatRequest({ messages: VALID_MESSAGES }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    const timeoutLog = warnSpy.mock.calls.find(
+      ([message, meta]) =>
+        message === "Gemini chat request failed" &&
+        (meta as { category?: string } | undefined)?.category === "local_timeout",
+    );
+    expect(timeoutLog?.[1]).toMatchObject({
+      category: "local_timeout",
+      attempt: 1,
+    });
+    expect((timeoutLog?.[1] as { elapsedMs?: unknown }).elapsedMs).toEqual(
+      expect.any(Number),
+    );
+
+    const serialized = JSON.stringify(warnSpy.mock.calls);
+    expect(serialized).not.toContain("test-only-key");
+    expect(serialized).not.toContain("How do I book a ticket?");
+    expect(serialized).not.toContain("x-goog-api-key");
+
+    warnSpy.mockRestore();
+  });
+
+  it("logs a network failure as a sanitized classification", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(503);
+    const networkLog = warnSpy.mock.calls.find(
+      ([message, meta]) =>
+        message === "Gemini chat request failed" &&
+        (meta as { category?: string } | undefined)?.category === "network_error",
+    );
+    expect(networkLog?.[1]).toMatchObject({
+      category: "network_error",
+      attempt: 1,
+    });
+    expect((networkLog?.[1] as { elapsedMs?: unknown }).elapsedMs).toEqual(
+      expect.any(Number),
+    );
+
+    const serialized = JSON.stringify(warnSpy.mock.calls);
+    expect(serialized).not.toContain("test-only-key");
+    expect(serialized).not.toContain("How do I book a ticket?");
+
+    warnSpy.mockRestore();
+  });
+
+  it("logs actual transient HTTP 503 with attempt and elapsed time", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify({ error: { status: "UNAVAILABLE", message: "secret-detail" } }), {
+          status: 503,
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(503);
+    const transientLogs = warnSpy.mock.calls.filter(
+      ([message, meta]) =>
+        message === "Gemini chat request failed" &&
+        (meta as { category?: string } | undefined)?.category === "transient_http_error",
+    );
+    expect(transientLogs.length).toBeGreaterThan(0);
+    expect(transientLogs[0]?.[1]).toMatchObject({
+      category: "transient_http_error",
+      status: 503,
+      attempt: 1,
+    });
+    expect((transientLogs[0]?.[1] as { elapsedMs?: unknown }).elapsedMs).toEqual(
+      expect.any(Number),
+    );
+
+    const serialized = JSON.stringify(warnSpy.mock.calls);
+    expect(serialized).not.toContain("secret-detail");
+    expect(serialized).not.toContain("test-only-key");
+    expect(serialized).not.toContain("How do I book a ticket?");
+
+    warnSpy.mockRestore();
+  });
+
+  it("logs deadline exhaustion as a sanitized classification", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const baseNow = Date.now();
+    let nowCalls = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => {
+      nowCalls += 1;
+      // Allow deadlineAt computation, then force an expired deadline.
+      return nowCalls <= 2 ? baseNow : baseNow + 31_000;
+    });
+    vi.stubGlobal("fetch", vi.fn());
+
+    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
+
+    expect(response.status).toBe(503);
+    const deadlineLog = warnSpy.mock.calls.find(
+      ([message, meta]) =>
+        message === "Gemini chat request failed" &&
+        (meta as { category?: string } | undefined)?.category === "deadline_exhausted",
+    );
+    expect(deadlineLog?.[1]).toMatchObject({
+      category: "deadline_exhausted",
+      attempt: 1,
+      remainingMs: 0,
+    });
+
+    const serialized = JSON.stringify(warnSpy.mock.calls);
+    expect(serialized).not.toContain("test-only-key");
+    expect(serialized).not.toContain("How do I book a ticket?");
+
+    nowSpy.mockRestore();
+    warnSpy.mockRestore();
+  });
+});
 
 describe("ordinary conversation support", () => {
   it.each(GENERAL_MESSAGES)("forwards %s to Gemini", async (message) => {

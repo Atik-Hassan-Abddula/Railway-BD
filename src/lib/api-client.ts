@@ -27,6 +27,11 @@ export interface ApiResult<T> {
   meta?: ApiMeta;
 }
 
+interface RequestOptions extends RequestInit {
+  /** Optional client-side timeout. When omitted, no timeout is applied. */
+  timeoutMs?: number;
+}
+
 const FALLBACK_MESSAGES: Record<number, string> = {
   400: "The request could not be processed.",
   401: "You need to sign in to continue.",
@@ -44,23 +49,44 @@ function fallbackMessage(status: number): string {
   );
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+async function request<T>(path: string, init: RequestOptions = {}): Promise<ApiResult<T>> {
+  const { timeoutMs, signal, ...rest } = init;
+  const controller =
+    typeof timeoutMs === "number" && timeoutMs > 0 ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  const onAbort = () => controller?.abort();
+  if (controller && signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+
   let response: Response;
   try {
     response = await fetch(path, {
-      ...init,
+      ...rest,
+      signal: controller?.signal ?? signal,
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...init.headers,
+        ...(rest.body ? { "Content-Type": "application/json" } : {}),
+        ...rest.headers,
       },
     });
   } catch {
+    if (controller?.signal.aborted && !(signal?.aborted)) {
+      throw new ApiClientError(
+        "The request took too long. Please try again. / অনুরোধটি বেশি সময় নিচ্ছে। আবার চেষ্টা করুন।",
+        { status: 0, code: "TIMEOUT_ERROR" },
+      );
+    }
     throw new ApiClientError(
       "Could not reach the server. Check your connection and try again.",
       { status: 0, code: "NETWORK_ERROR" },
     );
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (controller && signal) signal.removeEventListener("abort", onAbort);
   }
 
   let body: ApiResponse<T> | null = null;
@@ -84,24 +110,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<ApiResu
 
 /** Typed client for the existing `/api/v1` response envelope. */
 export const apiClient = {
-  get<T>(path: string) {
-    return request<T>(path);
+  get<T>(path: string, init: RequestOptions = {}) {
+    return request<T>(path, init);
   },
   post<T>(
     path: string,
     body: unknown,
-    init: Omit<RequestInit, "method" | "body"> = {},
+    init: Omit<RequestOptions, "method" | "body"> = {},
   ) {
     return request<T>(path, { ...init, method: "POST", body: JSON.stringify(body) });
   },
   patch<T>(
     path: string,
     body: unknown,
-    init: Omit<RequestInit, "method" | "body"> = {},
+    init: Omit<RequestOptions, "method" | "body"> = {},
   ) {
     return request<T>(path, { ...init, method: "PATCH", body: JSON.stringify(body) });
   },
-  delete<T>(path: string) {
-    return request<T>(path, { method: "DELETE" });
+  delete<T>(path: string, init: RequestOptions = {}) {
+    return request<T>(path, { ...init, method: "DELETE" });
   },
 };

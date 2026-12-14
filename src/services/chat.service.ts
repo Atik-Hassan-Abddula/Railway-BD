@@ -29,9 +29,11 @@ import type { ChatRequestInput } from "@/validations/chat.schema";
 
 const GEMINI_ENDPOINT =
   "https://generativelanguage.googleapis.com/v1beta/models";
-const GEMINI_TIMEOUT_MS = 90_000;
+const GEMINI_TIMEOUT_MS = 20_000;
+const GEMINI_OVERALL_DEADLINE_MS = 30_000;
 /** Same-model retry only. There is no paid or alternate-model fallback. */
 const GEMINI_RETRY_DELAYS_MS = [1000];
+const GEMINI_MIN_RETRY_ATTEMPT_MS = 2_000;
 const TRANSIENT_GEMINI_STATUSES = new Set([502, 503, 504]);
 /** At most one whitelisted railway lookup per user turn. */
 const MAX_RAILWAY_FUNCTION_CALLS = 1;
@@ -181,22 +183,61 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** One Gemini attempt, with a bounded timeout and no secret-bearing logs. */
-async function fetchGemini(url: string, init: Omit<RequestInit, "signal">): Promise<Response> {
+type GeminiErrorCategory =
+  | "deadline_exhausted"
+  | "local_timeout"
+  | "network_error"
+  | "transient_http_error";
+
+function elapsedMsSince(startedAt: number): number {
+  return Math.max(0, Date.now() - startedAt);
+}
+
+/** One Gemini attempt, with bounded per-attempt and overall timeouts. */
+async function fetchGemini(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  deadlineAt: number,
+  attempt: number,
+  startedAt: number,
+): Promise<Response> {
+  const remainingMs = deadlineAt - Date.now();
+  if (remainingMs <= 0) {
+    logger.warn("Gemini chat request failed", {
+      category: "deadline_exhausted" satisfies GeminiErrorCategory,
+      attempt,
+      elapsedMs: elapsedMsSince(startedAt),
+      remainingMs: 0,
+    });
+    throw new ServiceUnavailableError(
+      "The assistant took too long to respond. Please try again.",
+    );
+  }
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  const timeoutMs = Math.min(GEMINI_TIMEOUT_MS, remainingMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch {
     if (controller.signal.aborted) {
-      logger.warn("Gemini request timed out");
+      logger.warn("Gemini chat request failed", {
+        category: "local_timeout" satisfies GeminiErrorCategory,
+        attempt,
+        elapsedMs: elapsedMsSince(startedAt),
+        remainingMs: Math.max(0, deadlineAt - Date.now()),
+      });
       throw new ServiceUnavailableError(
-        "The assistant took too long to respond. Please try a shorter question.",
+        "The assistant took too long to respond. Please try again.",
       );
     }
 
-    logger.warn("Gemini request failed", { reason: "network" });
+    logger.warn("Gemini chat request failed", {
+      category: "network_error" satisfies GeminiErrorCategory,
+      attempt,
+      elapsedMs: elapsedMsSince(startedAt),
+    });
     throw new ServiceUnavailableError(
       "The assistant could not be reached. Check the connection and try again.",
     );
@@ -205,21 +246,54 @@ async function fetchGemini(url: string, init: Omit<RequestInit, "signal">): Prom
   }
 }
 
-/** Retries transient upstream capacity errors on the same free model only. */
+/** Retries transient upstream capacity errors on the same model within the deadline. */
 async function sendGeminiRequest(
   url: string,
   init: Omit<RequestInit, "signal">,
+  deadlineAt: number,
 ): Promise<Response> {
-  let response = await fetchGemini(url, init);
+  const startedAt = Date.now();
+  let attempt = 1;
+  let response = await fetchGemini(url, init, deadlineAt, attempt, startedAt);
 
   for (const delay of GEMINI_RETRY_DELAYS_MS) {
     if (!TRANSIENT_GEMINI_STATUSES.has(response.status)) break;
 
-    logger.warn("Gemini transient error; retrying the same model", {
+    const remainingMs = deadlineAt - Date.now();
+    // Do not start a retry that cannot complete within the overall deadline.
+    if (remainingMs <= delay + GEMINI_MIN_RETRY_ATTEMPT_MS) {
+      logger.warn("Gemini chat request failed", {
+        category: "transient_http_error" satisfies GeminiErrorCategory,
+        status: response.status,
+        attempt,
+        elapsedMs: elapsedMsSince(startedAt),
+        remainingMs,
+        retry: "skipped_deadline",
+      });
+      return response;
+    }
+
+    logger.warn("Gemini chat request failed", {
+      category: "transient_http_error" satisfies GeminiErrorCategory,
       status: response.status,
+      attempt,
+      elapsedMs: elapsedMsSince(startedAt),
+      remainingMs,
+      retry: "scheduled",
     });
     await sleep(delay);
-    response = await fetchGemini(url, init);
+    attempt += 1;
+    response = await fetchGemini(url, init, deadlineAt, attempt, startedAt);
+  }
+
+  if (TRANSIENT_GEMINI_STATUSES.has(response.status)) {
+    logger.warn("Gemini chat request failed", {
+      category: "transient_http_error" satisfies GeminiErrorCategory,
+      status: response.status,
+      attempt,
+      elapsedMs: elapsedMsSince(startedAt),
+      retry: "exhausted",
+    });
   }
 
   return response;
@@ -304,6 +378,13 @@ async function readGeminiResponse(response: Response): Promise<GeminiResponse> {
     logger.warn("Gemini request refused", { status: response.status });
     throw new ServiceUnavailableError(
       "The Gemini free tier is unavailable right now. Please try again later.",
+    );
+  }
+
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    logger.warn("Gemini temporarily unavailable", { status: response.status });
+    throw new ServiceUnavailableError(
+      "AI assistant is temporarily busy. Please try again in a moment. / AI সহকারী সাময়িকভাবে ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
     );
   }
 
@@ -664,13 +745,18 @@ async function generateGeminiReply(
     });
   }
 
+  const deadlineAt = Date.now() + GEMINI_OVERALL_DEADLINE_MS;
   const firstPayload = await readGeminiResponse(
-    await sendGeminiRequest(url, {
-      method: "POST",
-      headers,
-      body: buildBody(contents),
-      cache: "no-store",
-    }),
+    await sendGeminiRequest(
+      url,
+      {
+        method: "POST",
+        headers,
+        body: buildBody(contents),
+        cache: "no-store",
+      },
+      deadlineAt,
+    ),
   );
 
   const calls = extractFunctionCalls(firstPayload);
