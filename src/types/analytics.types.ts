@@ -83,7 +83,7 @@ export interface PaymentReconciliationIndicators {
 export interface AdminAnalyticsMetrics {
   /** Bookings whose creation is complete or legacy/missing. */
   totalValidBookings: number;
-  /** Valid bookings with status CONFIRMED. */
+  /** Valid bookings with status CONFIRMED or COMPLETED. */
   confirmedBookings: number;
   /** Sum of passengers across valid bookings, not unique people. */
   travellerJourneys: number;
@@ -115,6 +115,167 @@ export interface PassengerAnalyticsMetrics {
   ownPendingPayment: number;
   /** Sum of the passenger's refunds that reached PROCESSED. */
   ownProcessedRefunds: number;
+  /** Sum of the passenger's refunds still APPROVED and awaiting processing. */
+  ownApprovedRefundLiability: number;
   /** ownPaidAmount minus ownProcessedRefunds. */
   ownNetSpend: number;
+}
+
+/**
+ * Repository result contracts.
+ *
+ * Every result carries `asOf`, the single server timestamp used for the whole
+ * query (including pending-payment expiry). Daily buckets are `YYYY-MM-DD`
+ * Asia/Dhaka calendar keys; legacy records without a usable date use the
+ * literal `UNKNOWN` bucket. Amounts stay in BDT and are summed by MongoDB.
+ */
+export interface AnalyticsResultMeta {
+  asOf: Date;
+}
+
+/** Inclusive start and exclusive end. Both sides may be omitted. */
+export interface AnalyticsDateRange {
+  from?: Date;
+  to?: Date;
+}
+
+/** `now` is a server-side clock override for jobs/tests, never a client input. */
+export interface AnalyticsClockOptions {
+  now?: Date;
+}
+
+export interface AnalyticsRangeOptions extends AnalyticsClockOptions {
+  range?: AnalyticsDateRange;
+}
+
+export interface AnalyticsLimitOptions {
+  /** Rows requested. The repository clamps this to a safe maximum. */
+  limit?: number;
+}
+
+export type AnalyticsSeriesOptions = AnalyticsRangeOptions & AnalyticsLimitOptions;
+export type AnalyticsTopNOptions = AnalyticsRangeOptions & AnalyticsLimitOptions;
+
+export interface AdminAnalyticsSummary extends AdminAnalyticsMetrics, AnalyticsResultMeta {}
+
+export interface BookingStatusBreakdownRow {
+  status: BookingStatus;
+  bookingCount: number;
+  travellerJourneys: number;
+  bookingAmount: number;
+}
+
+export interface BookingStatusBreakdown extends AnalyticsResultMeta {
+  rows: BookingStatusBreakdownRow[];
+}
+
+export interface PaymentStatusBreakdownRow {
+  status: PaymentStatus;
+  paymentCount: number;
+  paymentAmount: number;
+}
+
+export interface PaymentStatusBreakdown extends AnalyticsResultMeta {
+  rows: PaymentStatusBreakdownRow[];
+}
+
+export interface DailyBookingCreationPoint {
+  dateKey: string;
+  bookingCount: number;
+  travellerJourneys: number;
+  bookingAmount: number;
+}
+
+export interface DailyBookingCreationSeries extends AnalyticsResultMeta {
+  points: DailyBookingCreationPoint[];
+}
+
+export interface DailyJourneyDatePoint {
+  dateKey: string;
+  bookingCount: number;
+  travellerJourneys: number;
+  bookingAmount: number;
+}
+
+export interface DailyJourneyDateSeries extends AnalyticsResultMeta {
+  points: DailyJourneyDatePoint[];
+}
+
+export interface DailyPaidRevenuePoint {
+  dateKey: string;
+  paymentCount: number;
+  paidAmount: number;
+}
+
+export interface DailyPaidRevenueSeries extends AnalyticsResultMeta {
+  points: DailyPaidRevenuePoint[];
+}
+
+export interface TrainBreakdownRow {
+  trainId: string | null;
+  trainName: string;
+  bookingCount: number;
+  travellerJourneys: number;
+  bookingAmount: number;
+}
+
+export interface TrainBreakdown extends AnalyticsResultMeta {
+  rows: TrainBreakdownRow[];
+}
+
+export interface RouteBreakdownRow {
+  routeId: string | null;
+  routeName: string;
+  bookingCount: number;
+  travellerJourneys: number;
+  bookingAmount: number;
+}
+
+export interface RouteBreakdown extends AnalyticsResultMeta {
+  rows: RouteBreakdownRow[];
+}
+
+export interface RefundSummary extends AnalyticsResultMeta {
+  totalCount: number;
+  processedCount: number;
+  processedAmount: number;
+  approvedCount: number;
+  approvedLiabilityAmount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  failedCount: number;
+}
+
+export interface PaymentReconciliationResult
+  extends PaymentReconciliationIndicators,
+    AnalyticsResultMeta {}
+
+export interface PassengerAnalyticsSummary extends PassengerAnalyticsMetrics, AnalyticsResultMeta {
+  ownProcessedRefundCount: number;
+  ownApprovedRefundCount: number;
+}
+
+export interface PassengerJourneyHistoryRow {
+  bookingId: string;
+  reference: string;
+  journeyDate: AnalyticsDate | null;
+  /** Asia/Dhaka calendar key, or `UNKNOWN` when the stored date is missing. */
+  journeyDateKey: string;
+  /** Based only on the journey date, never on booking status such as COMPLETED. */
+  journeyClassification: JourneyDateClassification;
+  bookingStatus: BookingStatus;
+  paymentStatus: PaymentStatus;
+  travellerJourneys: number;
+  totalAmount: number;
+  trainId: string | null;
+  trainName: string | null;
+  routeId: string | null;
+  routeName: string | null;
+  createdAt: AnalyticsDate | null;
+}
+
+export interface PassengerJourneyHistory extends AnalyticsResultMeta {
+  rows: PassengerJourneyHistoryRow[];
+  /** True when more own bookings matched than the bounded page returned. */
+  hasMore: boolean;
 }

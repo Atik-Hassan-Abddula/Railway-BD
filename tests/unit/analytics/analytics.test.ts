@@ -107,18 +107,33 @@ describe("booking counts", () => {
   });
 
   it.each(Object.values(BOOKING_STATUSES))(
-    "counts %s as confirmed only for CONFIRMED status",
+    "counts %s as confirmed only for CONFIRMED or COMPLETED",
     (status) => {
       expect(countConfirmedBookings([booking({ status })])).toBe(
-        status === "CONFIRMED" ? 1 : 0,
+        status === "CONFIRMED" || status === "COMPLETED" ? 1 : 0,
       );
     },
   );
+
+  it("counts a COMPLETED booking without using it to infer journey history", () => {
+    const completed = booking({
+      status: "COMPLETED",
+      journeyDate: "2030-01-20",
+    });
+
+    expect(countConfirmedBookings([completed])).toBe(1);
+    expect(classifyJourneyDate(completed.journeyDate, NOW)).toBe("UPCOMING");
+  });
 
   it("never counts a confirmed-status booking whose creation did not complete", () => {
     expect(
       countConfirmedBookings([
         booking({ status: "CONFIRMED", creationState: "HOLDING" }),
+      ]),
+    ).toBe(0);
+    expect(
+      countConfirmedBookings([
+        booking({ status: "COMPLETED", creationState: "RECOVERING" }),
       ]),
     ).toBe(0);
   });

@@ -42,12 +42,23 @@ export function countValidBookings(
   ).length;
 }
 
+/**
+ * A confirmed booking is a valid booking with status CONFIRMED or COMPLETED.
+ * COMPLETED still never implies history: journey classification is based only
+ * on the journey date.
+ */
+const CONFIRMED_BOOKING_STATUSES: ReadonlySet<string> = new Set([
+  "CONFIRMED",
+  "COMPLETED",
+]);
+
 /** Confirmed bookings must also have a durably completed creation. */
 export function countConfirmedBookings(
   bookings: readonly BookingMetricSnapshot[],
 ): number {
   return uniqueById(bookings, (booking) => booking.bookingId).filter(
-    (booking) => isValidBooking(booking) && booking.status === "CONFIRMED",
+    (booking) =>
+      isValidBooking(booking) && CONFIRMED_BOOKING_STATUSES.has(booking.status),
   ).length;
 }
 
