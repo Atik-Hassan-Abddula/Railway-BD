@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import type { ApiMeta } from "@/types/api.types";
 import type { BookingRecord, PassengerProfile } from "@/types/booking.types";
@@ -29,9 +29,17 @@ export interface PassengerDashboardProps {
   user: { name: string; email: string };
 }
 
+function sectionToTab(section: string | null): Tab {
+  if (section === "history") return "history";
+  if (section === "profile") return "profile";
+  return "bookings";
+}
+
 export function PassengerDashboard({ user }: PassengerDashboardProps) {
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>("bookings");
+  const searchParams = useSearchParams();
+  const section = searchParams.get("section");
+  const tab = sectionToTab(section);
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [meta, setMeta] = useState<ApiMeta>();
@@ -149,6 +157,12 @@ export function PassengerDashboard({ user }: PassengerDashboardProps) {
             Book a ticket
           </Link>
           <Link
+            href="/dashboard/analytics"
+            className="inline-flex h-9 items-center rounded-lg border border-white/10 px-4 text-sm font-medium text-slate-200 hover:bg-white/5"
+          >
+            My analytics
+          </Link>
+          <Link
             href="/#search"
             className="inline-flex h-9 items-center rounded-lg border border-white/10 px-4 text-sm font-medium text-slate-200 hover:bg-white/5"
           >
@@ -175,8 +189,8 @@ export function PassengerDashboard({ user }: PassengerDashboardProps) {
             role="tab"
             aria-selected={tab === value}
             onClick={() => {
-              setTab(value);
               if (value === "profile" && !profile) setProfileLoading(true);
+              router.replace(`/dashboard?section=${value}`, { scroll: false });
             }}
             className={
               tab === value
@@ -187,6 +201,12 @@ export function PassengerDashboard({ user }: PassengerDashboardProps) {
             {label}
           </button>
         ))}
+        <Link
+          href="/dashboard/analytics"
+          className="rounded-lg px-3 py-2 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-white"
+        >
+          Analytics
+        </Link>
       </div>
 
       {tab === "profile" ? (
