@@ -552,6 +552,11 @@ export const bookingRepository = {
     });
   },
 
+  async countByUserId(userId: string) {
+    await connectToDatabase();
+    return BookingModel.countDocuments({ userId });
+  },
+
   async countSeatReservationsBySeatId(seatId: string) {
     await connectToDatabase();
     return SeatReservationModel.countDocuments({ seatId });

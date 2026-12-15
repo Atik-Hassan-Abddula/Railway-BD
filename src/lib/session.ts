@@ -30,6 +30,12 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   const user = session.user as typeof session.user & { role?: unknown };
 
+  // Application-level account status gate (defense in depth). Better Auth owns
+  // sessions; deactivated app profiles are treated as signed out so they cannot
+  // use protected passenger features.
+  const profile = await userRepository.findByAuthUserId(user.id);
+  if (profile?.isActive === false) return null;
+
   return {
     id: user.id,
     email: user.email,

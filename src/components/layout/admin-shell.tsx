@@ -16,6 +16,7 @@ import {
   RouteIcon,
   StationIcon,
   TrainIcon,
+  UserIcon,
 } from "@/components/ui/icons";
 
 export interface AdminShellUser {
@@ -33,6 +34,7 @@ export interface AdminShellProps {
 function NavIcon({ icon }: { icon: AdminNavIcon }) {
   const className = "h-5 w-5 shrink-0";
   if (icon === "analytics") return <AnalyticsIcon className={className} />;
+  if (icon === "users") return <UserIcon className={className} />;
   if (icon === "coach") return <CoachIcon className={className} />;
   if (icon === "station") return <StationIcon className={className} />;
   if (icon === "route") return <RouteIcon className={className} />;

@@ -5,6 +5,7 @@ import { hasPermission } from "@/lib/permissions";
 export type AdminNavIcon =
   | "dashboard"
   | "analytics"
+  | "users"
   | "train"
   | "coach"
   | "station"
@@ -30,6 +31,12 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     href: "/admin/analytics",
     permission: PERMISSIONS.ANALYTICS_READ_ALL,
     icon: "analytics",
+  },
+  {
+    label: "Passenger Management",
+    href: "/admin/passengers",
+    permission: PERMISSIONS.USER_MANAGE,
+    icon: "users",
   },
   {
     label: "Trains",
