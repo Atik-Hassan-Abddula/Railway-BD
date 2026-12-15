@@ -51,6 +51,11 @@ export function RailwayLoader({
               <stop offset="0%" stopColor="#67E8F9" />
               <stop offset="100%" stopColor="#38BDF8" />
             </linearGradient>
+            <linearGradient id="rw-sweep" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#67E8F9" stopOpacity="0" />
+              <stop offset="50%" stopColor="#67E8F9" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#67E8F9" stopOpacity="0" />
+            </linearGradient>
           </defs>
 
           {/* track */}
@@ -66,10 +71,17 @@ export function RailwayLoader({
               <line x1="154" y1="90" x2="154" y2="110" />
               <line x1="178" y1="90" x2="178" y2="110" />
             </g>
+            {/* moving light sweep on track */}
+            <g className="rw-loader-sweep">
+              <rect x="18" y="94.5" width="70" height="3" rx="1.5" fill="url(#rw-sweep)" />
+              <circle cx="53" cy="96" r="3.5" fill="#A5F3FC" fillOpacity="0.35" />
+            </g>
           </g>
 
           {/* moving train group */}
           <g className="rw-loader-train">
+            {/* forward light beam */}
+            <path d="M176 68 L214 58 L214 86 Z" fill="#67E8F9" fillOpacity="0.08" />
             {/* speed lines */}
             <g className="rw-loader-speed" stroke="#67E8F9" strokeWidth="2.2" strokeLinecap="round">
               <line x1="18" y1="58" x2="36" y2="58" />
@@ -97,6 +109,7 @@ export function RailwayLoader({
             {/* headlight */}
             <circle cx="167" cy="72" r="4.5" fill="#FEF08A" />
             <circle cx="167" cy="72" r="7" fill="#FEF08A" fillOpacity="0.18" />
+            <circle cx="167" cy="72" r="11" fill="#67E8F9" fillOpacity="0.08" />
             {/* accent stripe */}
             <path d="M60 78h98" stroke="url(#rw-train-accent)" strokeWidth="3" strokeLinecap="round" />
             {/* coupler */}
@@ -134,10 +147,8 @@ export function RailwayLoader({
         </p>
       </div>
 
-      <div className="flex items-center gap-1.5" aria-hidden="true">
-        <span className="rw-loader-dot h-1.5 w-1.5 rounded-full bg-cyan-400" />
-        <span className="rw-loader-dot h-1.5 w-1.5 rounded-full bg-blue-400 [animation-delay:150ms]" />
-        <span className="rw-loader-dot h-1.5 w-1.5 rounded-full bg-cyan-300 [animation-delay:300ms]" />
+      <div className="rw-loader-track" aria-hidden="true">
+        <span className="rw-loader-track-fill" />
       </div>
 
       <span className="sr-only">{label}</span>

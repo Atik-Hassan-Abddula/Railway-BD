@@ -35,12 +35,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <noscript>
           <style>{`#rw-initial-splash{display:none !important}`}</style>
         </noscript>
+        <script dangerouslySetInnerHTML={{ __html: "window.__rwSplashStart=Date.now();" }} />
         <InitialSplash />
         {/* Safety net: never block the page if hydration fails after resources load. */}
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "window.addEventListener('load',function(){var e=document.getElementById('rw-initial-splash');if(e) e.style.display='none';},{once:true});",
+              "window.addEventListener('load',function(){var e=document.getElementById('rw-initial-splash');if(!e)return;var d=Math.max(0,600-(Date.now()-(window.__rwSplashStart||Date.now())));setTimeout(function(){var el=document.getElementById('rw-initial-splash');if(el) el.style.display='none';},d);},{once:true});",
           }}
         />
         <Suspense fallback={null}>

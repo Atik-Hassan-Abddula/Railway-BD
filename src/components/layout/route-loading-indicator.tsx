@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { RailwayLoader } from "@/components/ui/railway-loader";
 
+const SHOW_DELAY_MS = 150;
+const SAFETY_TIMEOUT_MS = 8000;
+
 function isModifiedClick(event: MouseEvent): boolean {
   return (
     event.metaKey ||
@@ -38,21 +41,27 @@ function shouldShowForAnchor(anchor: HTMLAnchorElement, event: MouseEvent): bool
 
 /**
  * Global route-transition indicator for App Router navigations.
- * Shows a branded overlay when an internal link navigation starts and hides
- * automatically when the route (pathname/search params) changes. A safety
- * timeout prevents a stuck overlay if no navigation occurs.
+ * Shows a branded overlay when an internal navigation is taking long enough to
+ * feel like a real transition (prevents fast-navigation flicker), and hides as
+ * soon as the route (pathname/search params) changes.
  */
 export function RouteLoadingIndicator() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const [pendingForKey, setPendingForKey] = useState<string | null>(null);
+  const [visible, setVisible] = useState(false);
+  const showTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
 
   const pending = pendingForKey !== null && pendingForKey !== routeKey;
 
   useEffect(() => {
-    const clearSafetyTimer = () => {
+    const clearTimers = () => {
+      if (showTimerRef.current !== null) {
+        window.clearTimeout(showTimerRef.current);
+        showTimerRef.current = null;
+      }
       if (safetyTimerRef.current !== null) {
         window.clearTimeout(safetyTimerRef.current);
         safetyTimerRef.current = null;
@@ -66,17 +75,27 @@ export function RouteLoadingIndicator() {
       if (!shouldShowForAnchor(anchor, event)) return;
 
       setPendingForKey(`${window.location.pathname}?${window.location.search}`);
-      clearSafetyTimer();
+      setVisible(false);
+      clearTimers();
+
+      // Delay showing slightly to avoid flicker on fast navigations.
+      showTimerRef.current = window.setTimeout(() => {
+        setVisible(true);
+        showTimerRef.current = null;
+      }, SHOW_DELAY_MS);
+
       // Safety net only: never leave the overlay stuck if navigation is cancelled.
       safetyTimerRef.current = window.setTimeout(() => {
         setPendingForKey(null);
+        setVisible(false);
         safetyTimerRef.current = null;
-      }, 8000);
+      }, SAFETY_TIMEOUT_MS);
     };
 
     const handlePageShow = () => {
       setPendingForKey(null);
-      clearSafetyTimer();
+      setVisible(false);
+      clearTimers();
     };
 
     document.addEventListener("click", handleClick, true);
@@ -84,11 +103,11 @@ export function RouteLoadingIndicator() {
     return () => {
       document.removeEventListener("click", handleClick, true);
       window.removeEventListener("pageshow", handlePageShow);
-      clearSafetyTimer();
+      clearTimers();
     };
   }, []);
 
-  if (!pending) return null;
+  if (!pending || !visible) return null;
 
   return (
     <div
