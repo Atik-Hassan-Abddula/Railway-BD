@@ -1,0 +1,78 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="RailWay BD">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0C1F45"/>
+      <stop offset="100%" stop-color="#07122A"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#5CCBFF"/>
+      <stop offset="55%" stop-color="#2F7BFF"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="bodyDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1E40AF"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#A5F3FC" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.15"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="50%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#BAE6FD"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </radialGradient>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- background -->
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <rect x="1.25" y="1.25" width="61.5" height="61.5" rx="14.75" fill="none" stroke="#67E8F9" stroke-opacity="0.22"/>
+  <!-- subtle top glow -->
+  <ellipse cx="32" cy="16" rx="16" ry="8" fill="#38BDF8" fill-opacity="0.12"/>
+
+  <!-- perspective tracks -->
+  <g stroke-linecap="round">
+    <path d="M24 56 L30.5 42" stroke="#60A5FA" stroke-opacity="0.9" stroke-width="2.2"/>
+    <path d="M40 56 L33.5 42" stroke="#60A5FA" stroke-opacity="0.9" stroke-width="2.2"/>
+    <g stroke="#67E8F9" stroke-opacity="0.75" stroke-width="1.5">
+      <line x1="22.5" y1="53.5" x2="41.5" y2="53.5"/>
+      <line x1="24.5" y1="49.2" x2="39.5" y2="49.2"/>
+      <line x1="26.3" y1="45.5" x2="37.7" y2="45.5"/>
+    </g>
+  </g>
+
+  <!-- front-facing train -->
+  <g filter="url(#softGlow)">
+    <!-- roof/cab top -->
+    <path d="M24 20.5c0-4.7 3.8-8.5 8.5-8.5h-1 1c4.7 0 8.5 3.8 8.5 8.5v2H24v-2Z" fill="url(#bodyDark)"/>
+    <!-- main body -->
+    <path d="M20.5 22.5h23c2.2 0 4 1.8 4 4V40c0 4.4-3.6 8-8 8h-15c-4.4 0-8-3.6-8-8V26.5c0-2.2 1.8-4 4-4Z" fill="url(#body)"/>
+    <!-- side panels / depth -->
+    <path d="M20.5 26h4V48h-1c-3.9 0-7-3.1-7-7V30c0-2.2 1.8-4 4-4Z" fill="#1D4ED8" fill-opacity="0.35"/>
+    <path d="M39.5 26h4c2.2 0 4 1.8 4 4v11c0 3.9-3.1 7-7 7h-1V26Z" fill="#93C5FD" fill-opacity="0.18"/>
+    <!-- windshield -->
+    <path d="M24.5 25.5h15c1.1 0 2 .9 2 2v7.5c0 1.7-1.3 3-3 3h-13c-1.7 0-3-1.3-3-3v-7.5c0-1.1.9-2 2-2Z" fill="#DFF6FF"/>
+    <path d="M25.8 27h5.2v9.2h-4.2c-1.1 0-2-.9-2-2V28c0-.55.45-1 1-1Z" fill="#0F2A5F" fill-opacity="0.18"/>
+    <path d="M33 27h5.2c.55 0 1 .45 1 1v6.2c0 1.1-.9 2-2 2H33V27Z" fill="#0F2A5F" fill-opacity="0.10"/>
+    <!-- center divider -->
+    <line x1="32" y1="26.5" x2="32" y2="37" stroke="#93C5FD" stroke-width="1"/>
+
+    <!-- headlamp bar -->
+    <rect x="26.5" y="40.2" width="11" height="3.2" rx="1.6" fill="#0B1F45" fill-opacity="0.35"/>
+    <circle cx="28.8" cy="41.8" r="1.7" fill="url(#lamp)"/>
+    <circle cx="35.2" cy="41.8" r="1.7" fill="url(#lamp)"/>
+    <!-- lower bumper -->
+    <path d="M27 46.2h10c1 0 1.8.8 1.8 1.8v.2c0 .7-.6 1.3-1.3 1.3h-11c-.7 0-1.3-.6-1.3-1.3V48c0-1 .8-1.8 1.8-1.8Z" fill="#67E8F9" fill-opacity="0.85"/>
+  </g>
+
+  <!-- premium spark/glow -->
+  <path d="M49 14.5l1.1 2.2 2.4.35-1.75 1.7.42 2.4-2.17-1.14-2.17 1.14.42-2.4-1.75-1.7 2.4-.35L49 14.5Z" fill="#A5F3FC"/>
+  <circle cx="49" cy="18.2" r="4.5" fill="#67E8F9" fill-opacity="0.10"/>
+</svg>

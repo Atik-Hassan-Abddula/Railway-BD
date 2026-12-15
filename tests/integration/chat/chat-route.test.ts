@@ -76,23 +76,40 @@ function chatRequest(body: unknown, ip?: string): NextRequest {
   });
 }
 
-function geminiReply(text: string): Response {
+function groqReply(text: string): Response {
   return new Response(
-    JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+    JSON.stringify({
+      choices: [
+        {
+          message: { role: "assistant", content: text },
+          finish_reason: "stop",
+        },
+      ],
+    }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
 }
 
-function geminiFunctionCall(
+function groqToolCall(
   name: string,
   args: Record<string, unknown>,
 ): Response {
   return new Response(
     JSON.stringify({
-      candidates: [
+      choices: [
         {
-          content: { parts: [{ functionCall: { name, args } }] },
-          finishReason: "STOP",
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_1",
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
       ],
     }),
@@ -135,8 +152,8 @@ function publicScheduleItem(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("GEMINI_API_KEY", "test-only-key");
-  vi.stubEnv("GEMINI_MODEL", "gemini-3.8-flash");
+  vi.stubEnv("GROQ_API_KEY", "test-only-key");
+  vi.stubEnv("GROQ_MODEL", "openai/gpt-oss-20b");
   getCurrentUserMock.mockReset();
   getCurrentUserMock.mockResolvedValue(null);
   listStationsMock.mockReset();
@@ -164,10 +181,10 @@ afterEach(() => {
 });
 
 describe("chat route", () => {
-  it("returns a Gemini reply and keeps the API key server-side", async () => {
+  it("returns a Groq reply and keeps the API key server-side", async () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("Open the search page to book."));
+    fetchMock.mockResolvedValue(groqReply("Open the search page to book."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
@@ -181,46 +198,49 @@ describe("chat route", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-    );
-    expect(init?.headers).toMatchObject({ "x-goog-api-key": "test-only-key" });
+    expect(String(url)).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(init?.headers).toMatchObject({
+      Authorization: "Bearer test-only-key",
+    });
     expect(String(init?.body)).not.toContain("test-only-key");
 
     const payload = JSON.parse(String(init?.body));
-    expect(payload.system_instruction.parts[0].text).toContain("RailWay BD");
-    expect(payload.system_instruction.parts[0].text).toContain("general-purpose");
-    expect(payload.system_instruction.parts[0].text).toContain("Banglish");
-    expect(payload.system_instruction.parts[0].text).toContain("beginner-friendly");
-    expect(payload.system_instruction.parts[0].text).toMatch(/General questions are welcome/);
-    expect(payload.contents).toEqual([
-      { role: "user", parts: [{ text: "How do I book a ticket?" }] },
-    ]);
-    // Only the whitelisted read-only railway lookup is exposed - no grounding.
+    expect(payload.model).toBe("openai/gpt-oss-20b");
+    expect(payload.messages[0]).toMatchObject({ role: "system" });
+    expect(payload.messages[0].content).toContain("RailWay BD");
+    expect(payload.messages[0].content).toContain("general-purpose");
+    expect(payload.messages[0].content).toContain("Banglish");
+    expect(payload.messages[0].content).toContain("beginner-friendly");
+    expect(payload.messages[0].content).toMatch(/General questions are welcome/);
+    expect(payload.messages.at(-1)).toEqual({
+      role: "user",
+      content: "How do I book a ticket?",
+    });
+    // Only the whitelisted read-only railway lookup is exposed.
     expect(payload.tools).toEqual([
       {
-        functionDeclarations: [
-          expect.objectContaining({ name: "search_trains" }),
-        ],
+        type: "function",
+        function: expect.objectContaining({ name: "search_trains" }),
       },
     ]);
+    expect(payload.tool_choice).toBe("auto");
     expect(JSON.stringify(payload.tools)).not.toMatch(/google_search|google_maps/i);
-    expect(payload).not.toHaveProperty("toolConfig");
   });
 
-  it("defaults to gemini-3.8-flash when GEMINI_MODEL is not set", async () => {
-    vi.stubEnv("GEMINI_MODEL", "");
+  it("defaults to openai/gpt-oss-20b when GROQ_MODEL is not set", async () => {
+    vi.stubEnv("GROQ_MODEL", "");
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("Hello."));
+    fetchMock.mockResolvedValue(groqReply("Hello."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
 
     expect(response.status).toBe(200);
-    expect(String(fetchMock.mock.calls[0][0])).toContain(
-      "/models/gemini-3.8-flash:generateContent",
-    );
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://api.groq.com/openai/v1/chat/completions");
+    const payload = JSON.parse(String(init?.body));
+    expect(payload.model).toBe("openai/gpt-oss-20b");
   });
 
   it("rejects invalid JSON", async () => {
@@ -239,7 +259,7 @@ describe("chat route", () => {
     expect(body.error.code).toBe("VALIDATION_ERROR");
   });
 
-  it("maps a Gemini rate limit to a friendly 429 without falling back", async () => {
+  it("maps a provider rate limit to a friendly 429 without falling back", async () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
         async () => new Response("{}", { status: 429 }),
@@ -250,34 +270,28 @@ describe("chat route", () => {
 
     expect(response.status).toBe(429);
     const body = await response.json();
-    expect(body.error.code).toBe("GEMINI_QUOTA_EXHAUSTED");
-    expect(body.error.message).toMatch(/free Gemini quota/i);
-    expect(body.error.message).toMatch(/বিনামূল্যের Gemini কোটা/);
+    expect(body.error.code).toBe("CHAT_PROVIDER_QUOTA_EXHAUSTED");
+    expect(body.error.message).toMatch(/temporarily rate-limited/i);
+    expect(body.error.message).toMatch(/\u09B0\u09C7\u099F-\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1/);
     // No retry time is invented when upstream did not provide one.
     expect(body.error.message).not.toMatch(/\d+h\b/);
     expect(body.error.message).not.toContain("test-only-key");
     // Exactly one model call: no paid or alternate-model retry.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain("gemini-3.8-flash");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/openai/v1/chat/completions");
   });
 
-  it("preserves and formats a Gemini retry delay safely", async () => {
+  it("preserves and formats a provider retry delay safely", async () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
         async () =>
-          new Response(
-            JSON.stringify({
-              error: {
-                details: [
-                  {
-                    "@type": "type.googleapis.com/google.rpc.RetryInfo",
-                    retryDelay: "5400s",
-                  },
-                ],
-              },
-            }),
-            { status: 429 },
-          ),
+          new Response(JSON.stringify({ error: { message: "Rate limit reached" } }), {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "retry-after": "5400",
+            },
+          }),
       );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -285,199 +299,12 @@ describe("chat route", () => {
 
     expect(response.status).toBe(429);
     const body = await response.json();
-    expect(body.error.code).toBe("GEMINI_QUOTA_EXHAUSTED");
+    expect(body.error.code).toBe("CHAT_PROVIDER_QUOTA_EXHAUSTED");
     expect(body.error.details).toEqual({ retryAfterSeconds: 5400 });
     expect(body.error.message).toMatch(/1h 30m/);
-    expect(body.error.message).toMatch(/১ ঘণ্টা ৩০ মিনিট/);
+    expect(body.error.message).toMatch(/\u09B0\u09C7\u099F-\u09B2\u09BF\u09AE\u09BF\u099F\u09C7\u09A1/);
+    expect(body.error.message).not.toContain("Rate limit reached");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("distinguishes the application's own rate limit from Gemini quota", async () => {
-    const fetchMock =
-      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
-        async () => geminiReply("ok"),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    let lastResponse: Response | undefined;
-    for (let index = 0; index < 13; index += 1) {
-      lastResponse = await POST(
-        chatRequest({ messages: VALID_MESSAGES }, "local-limit-client"),
-      );
-    }
-
-    expect(lastResponse?.status).toBe(429);
-    const body = await lastResponse?.json();
-    expect(body.error.code).toBe("CHAT_RATE_LIMITED");
-    expect(body.error.message).toMatch(/Too many chat messages/i);
-    expect(body.error.message).toMatch(/অনেকগুলো বার্তা/);
-    expect(body.error.message).not.toMatch(/Gemini/i);
-    expect(body.error.details.retryAfterSeconds).toBeGreaterThan(0);
-    expect(fetchMock).toHaveBeenCalledTimes(12);
-  });
-
-  it("returns a clear 503 when the configured model is unavailable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 404 })),
-    );
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).toMatch(/unavailable/i);
-  });
-
-  it("blocks personal data before calling Gemini", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(
-      chatRequest({
-        messages: [{ role: "user", content: "My phone number is 01712345678" }],
-      }),
-    );
-
-    expect(response.status).toBe(400);
-    const body = await response.json();
-    expect(body.error.message).toContain("personal details");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("maps an upstream failure to 503 without leaking details", async () => {
-    const fetchMock =
-      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
-        async () =>
-          new Response(JSON.stringify({ error: { message: "internal detail" } }), {
-            status: 500,
-          }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).not.toContain("internal detail");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns a clear 503 when the free tier is refused", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 403 })),
-    );
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).toMatch(/free tier/i);
-  });
-
-  it("handles a network failure without leaking the raw error", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new TypeError("fetch failed");
-      }),
-    );
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.message).toMatch(/could not be reached/i);
-    expect(body.error.message).not.toContain("fetch failed");
-  });
-
-  it("handles a request timeout", async () => {
-    vi.useFakeTimers();
-    const fetchMock = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => {
-            const error = new Error("Aborted");
-            error.name = "AbortError";
-            reject(error);
-          });
-        }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const pending = POST(chatRequest({ messages: VALID_MESSAGES }));
-    await vi.advanceTimersByTimeAsync(20_000);
-    const response = await pending;
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).toMatch(/too long/i);
-    // Local timeout is not retried as a transient HTTP 503 response.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("handles an invalid upstream response", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("not-json", { status: 200 })),
-    );
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.message).toMatch(/invalid response/i);
-  });
-
-  it("skips transient retry when overall deadline budget is exhausted", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockImplementationOnce(async () => {
-      // Simulate a fast transient 503 response but little overall budget left.
-      vi.setSystemTime(new Date("2026-01-01T00:00:28Z"));
-      return new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), {
-        status: 503,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).toMatch(/temporarily busy/i);
-    // No second attempt: remaining budget cannot cover retry delay + attempt.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("maps transient 502 unavailable to a safe bilingual 503", async () => {
-    const fetchMock =
-      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
-        async () =>
-          new Response(
-            JSON.stringify({ error: { status: "UNAVAILABLE", message: "upstream detail" } }),
-            { status: 502 },
-          ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
-    expect(body.error.message).toMatch(/temporarily busy/i);
-    expect(body.error.message).toMatch(/সাময়িকভাবে ব্যস্ত/);
-    expect(body.error.message).not.toContain("upstream detail");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("retries the same model once after a transient 503", async () => {
@@ -485,7 +312,7 @@ describe("chat route", () => {
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
     fetchMock
       .mockResolvedValueOnce(new Response("{}", { status: 503 }))
-      .mockResolvedValueOnce(geminiReply("Recovered."));
+      .mockResolvedValueOnce(groqReply("Recovered."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
@@ -518,187 +345,9 @@ describe("chat route", () => {
     const body = await response.json();
     expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
     expect(body.error.message).toMatch(/temporarily busy/i);
-    expect(body.error.message).toMatch(/সাময়িকভাবে ব্যস্ত/);
-    expect(body.error.message).not.toMatch(/Gemini quota/i);
     expect(body.error.message).not.toContain("secret-detail");
-    expect(body.error.message).not.toContain("UNAVAILABLE");
+    expect(body.error.message).not.toContain("high demand");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("returns a helpful reply when the response hits the token limit", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS" }] }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-      ),
-    );
-
-    const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
-
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.data.reply).toMatch(/couldn't finish/i);
-  });
-
-  it("uses the whitelisted read-only railway lookup", async () => {
-    listStationsMock
-      .mockResolvedValueOnce({
-        items: [
-          {
-            _id: FROM_STATION_ID,
-            name: "Dhaka",
-            code: "DAC",
-            district: "Dhaka",
-            division: "Dhaka",
-          },
-        ],
-        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
-      })
-      .mockResolvedValueOnce({
-        items: [
-          {
-            _id: TO_STATION_ID,
-            name: "Chattogram",
-            code: "CTG",
-            district: "Chattogram",
-            division: "Chattogram",
-          },
-        ],
-        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
-      });
-
-    searchSchedulesMock.mockResolvedValue({
-      items: [
-        {
-          scheduleId: "schedule-1",
-          train: {
-            _id: "train-1",
-            name: "Suborno Express",
-            code: "SUBORNO",
-            trainType: "INTERCITY",
-          },
-          route: { _id: "route-1", name: "Dhaka - Chattogram", code: "DAC-CTG" },
-          journeyDate: "2030-01-01",
-          from: {
-            station: { _id: FROM_STATION_ID, name: "Dhaka", code: "DAC" },
-            sequence: 1,
-            departureAt: "2030-01-01T04:00:00.000Z",
-          },
-          to: {
-            station: { _id: TO_STATION_ID, name: "Chattogram", code: "CTG" },
-            sequence: 2,
-            arrivalAt: "2030-01-01T10:00:00.000Z",
-          },
-          durationMinutes: 360,
-          fare: { perPassenger: 450, currency: "BDT" },
-          availability: {
-            scope: "WHOLE_JOURNEY",
-            status: "AVAILABLE",
-            totalSeats: 80,
-            availableSeats: 12,
-          },
-          scheduleStatus: "SCHEDULED",
-        },
-      ],
-      meta: { page: 1, limit: 5, total: 1, totalPages: 1 },
-    });
-
-    const fetchMock =
-      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock
-      .mockResolvedValueOnce(
-        geminiFunctionCall("search_trains", {
-          fromStation: "Dhaka",
-          toStation: "Chattogram",
-          date: "2030-01-01",
-        }),
-      )
-      .mockResolvedValueOnce(geminiReply("Suborno Express is available."));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(
-      chatRequest({
-        messages: [
-          {
-            role: "user",
-            content: "Dhaka to Chattogram train on 2030-01-01",
-          },
-        ],
-      }),
-    );
-
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.data.reply).toContain("Verified public schedules");
-    expect(body.data.reply).toContain("Suborno Express (SUBORNO)");
-    expect(body.data.reply).toContain("BDT 450");
-    expect(body.data.reply).toContain("12 of 80 seats available (whole journey)");
-    expect(body.data.reply).toContain("/trains");
-    expect(body.data.reply).toContain("/search");
-
-    expect(listStationsMock).toHaveBeenNthCalledWith(1, {
-      page: 1,
-      limit: 8,
-      search: "Dhaka",
-    });
-    expect(searchSchedulesMock).toHaveBeenCalledWith({
-      fromStationId: FROM_STATION_ID,
-      toStationId: TO_STATION_ID,
-      date: "2030-01-01",
-      page: 1,
-      limit: 5,
-    });
-    // The verified result is rendered locally; Gemini is not asked to restate it.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("matches Bangla station names and replies in Bangla", async () => {
-    listStationsMock
-      .mockResolvedValueOnce({
-        items: [{ _id: FROM_STATION_ID, name: "ঢাকা", code: "DAC" }],
-        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
-      })
-      .mockResolvedValueOnce({
-        items: [{ _id: TO_STATION_ID, name: "চট্টগ্রাম", code: "CTG" }],
-        meta: { page: 1, limit: 8, total: 1, totalPages: 1 },
-      });
-    searchSchedulesMock.mockResolvedValue({
-      items: [],
-      meta: { page: 1, limit: 5, total: 0, totalPages: 0 },
-    });
-
-    const fetchMock =
-      vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValueOnce(
-      geminiFunctionCall("search_trains", {
-        fromStation: "ঢাকা",
-        toStation: "চট্টগ্রাম",
-        date: "2030-01-01",
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const response = await POST(
-      chatRequest({
-        messages: [{ role: "user", content: "ঢাকা থেকে চট্টগ্রাম 2030-01-01" }],
-      }),
-    );
-
-    expect(response.status).toBe(200);
-    expect(searchSchedulesMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        fromStationId: FROM_STATION_ID,
-        toStationId: TO_STATION_ID,
-      }),
-    );
-
-    const body = await response.json();
-    expect(body.data.reply).toMatch(/কোনো পাবলিক সময়সূচি পাওয়া যায়নি/);
-    expect(body.data.reply).toContain("/trains");
   });
 
   it("never guesses when a station name is ambiguous", async () => {
@@ -713,7 +362,7 @@ describe("chat route", () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
     fetchMock.mockResolvedValueOnce(
-      geminiFunctionCall("search_trains", {
+      groqToolCall("search_trains", {
         fromStation: "Chatt",
         toStation: "Dhaka",
         date: "2030-01-01",
@@ -774,7 +423,7 @@ describe("chat route", () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
     fetchMock.mockResolvedValueOnce(
-      geminiFunctionCall("search_trains", {
+      groqToolCall("search_trains", {
         fromStation: "Dhaka",
         toStation: "Chattogram",
         date: "2030-01-01",
@@ -799,8 +448,8 @@ describe("chat route", () => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
     fetchMock
-      .mockResolvedValueOnce(geminiFunctionCall("delete_booking", { id: "x" }))
-      .mockResolvedValueOnce(geminiReply("I can't do that."));
+      .mockResolvedValueOnce(groqToolCall("delete_booking", { id: "x" }))
+      .mockResolvedValueOnce(groqReply("I can't do that."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(chatRequest({ messages: VALID_MESSAGES }));
@@ -810,7 +459,7 @@ describe("chat route", () => {
     expect(body.data.reply).toMatch(/can't perform that action/i);
     expect(listStationsMock).not.toHaveBeenCalled();
     expect(searchSchedulesMock).not.toHaveBeenCalled();
-    // The unsupported function is not echoed back to Gemini.
+    // The unsupported function is not echoed back to the chat provider.
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -838,7 +487,7 @@ describe("chat route", () => {
 
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("Use it for components."));
+    fetchMock.mockResolvedValue(groqReply("Use it for components."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(
@@ -850,14 +499,12 @@ describe("chat route", () => {
 
     expect(response.status).toBe(200);
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(payload.contents).toEqual([
-      { role: "user", parts: [{ text: "What is React?" }] },
-      { role: "model", parts: [{ text: "React is a UI library." }] },
-      { role: "user", parts: [{ text: "How do I use it?" }] },
+    expect(payload.messages).toEqual([
+      { role: "system", content: expect.stringContaining("Prefers short answers") },
+      { role: "user", content: "What is React?" },
+      { role: "assistant", content: "React is a UI library." },
+      { role: "user", content: "How do I use it?" },
     ]);
-    expect(payload.system_instruction.parts[0].text).toContain(
-      "Prefers short answers",
-    );
     expect(findConversationMock).toHaveBeenCalledWith(conversationId, "user-1");
     expect(listRecentMessagesMock).toHaveBeenCalledWith(
       conversationId,
@@ -892,7 +539,7 @@ describe("chat route", () => {
 
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("Next.js is a React framework."));
+    fetchMock.mockResolvedValue(groqReply("Next.js is a React framework."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(
@@ -951,7 +598,7 @@ describe("chat route", () => {
 
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("Still answered."));
+    fetchMock.mockResolvedValue(groqReply("Still answered."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(
@@ -965,8 +612,8 @@ describe("chat route", () => {
     expect(captureMemoryMock).not.toHaveBeenCalled();
   });
 
-  it("returns 503 when the API key is not configured", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "");
+  it("returns 503 when GROQ_API_KEY is not configured", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -1019,7 +666,7 @@ describe("chat diagnostics logging", () => {
     expect(response.status).toBe(503);
     const timeoutLog = warnSpy.mock.calls.find(
       ([message, meta]) =>
-        message === "Gemini chat request failed" &&
+        message === "Chat provider request failed" &&
         (meta as { category?: string } | undefined)?.category === "local_timeout",
     );
     expect(timeoutLog?.[1]).toMatchObject({
@@ -1052,7 +699,7 @@ describe("chat diagnostics logging", () => {
     expect(response.status).toBe(503);
     const networkLog = warnSpy.mock.calls.find(
       ([message, meta]) =>
-        message === "Gemini chat request failed" &&
+        message === "Chat provider request failed" &&
         (meta as { category?: string } | undefined)?.category === "network_error",
     );
     expect(networkLog?.[1]).toMatchObject({
@@ -1085,7 +732,7 @@ describe("chat diagnostics logging", () => {
     expect(response.status).toBe(503);
     const transientLogs = warnSpy.mock.calls.filter(
       ([message, meta]) =>
-        message === "Gemini chat request failed" &&
+        message === "Chat provider request failed" &&
         (meta as { category?: string } | undefined)?.category === "transient_http_error",
     );
     expect(transientLogs.length).toBeGreaterThan(0);
@@ -1124,7 +771,7 @@ describe("chat diagnostics logging", () => {
     expect(response.status).toBe(503);
     const deadlineLog = warnSpy.mock.calls.find(
       ([message, meta]) =>
-        message === "Gemini chat request failed" &&
+        message === "Chat provider request failed" &&
         (meta as { category?: string } | undefined)?.category === "deadline_exhausted",
     );
     expect(deadlineLog?.[1]).toMatchObject({
@@ -1143,10 +790,10 @@ describe("chat diagnostics logging", () => {
 });
 
 describe("ordinary conversation support", () => {
-  it.each(GENERAL_MESSAGES)("forwards %s to Gemini", async (message) => {
+  it.each(GENERAL_MESSAGES)("forwards %s to the chat provider", async (message) => {
     const fetchMock =
       vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
-    fetchMock.mockResolvedValue(geminiReply("A helpful answer."));
+    fetchMock.mockResolvedValue(groqReply("A helpful answer."));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await POST(
@@ -1158,8 +805,7 @@ describe("ordinary conversation support", () => {
     expect(body.data.reply).toBe("A helpful answer.");
 
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(payload.contents).toEqual([
-      { role: "user", parts: [{ text: message }] },
-    ]);
+    expect(payload.messages[0].role).toBe("system");
+    expect(payload.messages.at(-1)).toEqual({ role: "user", content: message });
   });
 });

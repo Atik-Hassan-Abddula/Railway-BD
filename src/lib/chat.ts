@@ -1,7 +1,7 @@
 /**
  * Shared chat contract used by the widget, the validation schema and the
- * Gemini service. Kept free of server-only imports so the client can reuse the
- * limits and types without pulling in environment access.
+ * chat provider service. Kept free of server-only imports so the client can
+ * reuse the limits and types without pulling in environment access.
  */
 
 export type ChatRole = "user" | "assistant";
@@ -11,23 +11,23 @@ export interface ChatMessage {
   content: string;
 }
 
-export interface GeminiContent {
-  role: "user" | "model";
-  parts: Array<{ text: string }>;
+export interface ChatCompletionMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
 }
 
 /** Maximum number of messages accepted in a single API request. */
 export const CHAT_MAX_MESSAGES = 20;
 /** Maximum characters in one message. */
 export const CHAT_MAX_MESSAGE_LENGTH = 2000;
-/** Maximum characters across the whole conversation sent to Gemini. */
+/** Maximum characters across the whole conversation sent to the chat provider. */
 export const CHAT_MAX_TOTAL_LENGTH = 12_000;
 /** How much history the widget sends with each request. */
 export const CHAT_CLIENT_HISTORY_MESSAGES = 12;
 /** Reject oversized request bodies before parsing them. */
 export const CHAT_REQUEST_MAX_BYTES = 64 * 1024;
 
-/** Shared user-facing warning for personal data that must never reach Gemini. */
+/** Shared user-facing warning for personal data that must never reach the provider. */
 export const SENSITIVE_CHAT_DATA_MESSAGE =
   "Please remove personal details (names, phone numbers, email addresses, booking IDs, passwords or tokens) before sending. RailWay BD does not need them in chat.";
 
@@ -71,7 +71,7 @@ export function containsSensitiveChatData(value: string): boolean {
 /** Machine-readable chat error codes shared by the route, service and widget. */
 export const CHAT_ERROR_CODES = {
   APP_RATE_LIMITED: "CHAT_RATE_LIMITED",
-  GEMINI_QUOTA_EXHAUSTED: "GEMINI_QUOTA_EXHAUSTED",
+  PROVIDER_QUOTA_EXHAUSTED: "CHAT_PROVIDER_QUOTA_EXHAUSTED",
 } as const;
 
 const BANGLA_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
@@ -121,19 +121,19 @@ export function formatRetryDelayBangla(seconds?: number | null): string | null {
   return parts.join(" ");
 }
 
-/** Gemini quota message. A time is shown only when the upstream supplied one. */
-export function geminiQuotaMessage(seconds?: number | null): string {
+/** Provider quota/rate-limit message. A time is shown only when upstream supplied one. */
+export function providerQuotaMessage(seconds?: number | null): string {
   const english = formatRetryDelay(seconds);
   const bangla = formatRetryDelayBangla(seconds);
 
   if (english && bangla) {
-    return `The free Gemini quota is exhausted. Please try again in ${english}. / বিনামূল্যের Gemini কোটা শেষ। ${bangla} পরে আবার চেষ্টা করুন।`;
+    return `The AI assistant is temporarily rate-limited. Please try again in ${english}. / AI সহকারী সাময়িকভাবে রেট-লিমিটেড। ${bangla} পরে আবার চেষ্টা করুন।`;
   }
 
-  return "The free Gemini quota is exhausted. Please try again later. / বিনামূল্যের Gemini কোটা শেষ। কিছুক্ষণ পর আবার চেষ্টা করুন।";
+  return "The AI assistant is temporarily rate-limited. Please try again later. / AI সহকারী সাময়িকভাবে রেট-লিমিটেড। কিছুক্ষণ পর আবার চেষ্টা করুন।";
 }
 
-/** Application-level message flood message, separate from Gemini quota. */
+/** Application-level message flood message, separate from provider quota. */
 export function chatRateLimitMessage(seconds: number): string {
   const delay = normalizeDelaySeconds(seconds) ?? 1;
   return `Too many chat messages. Please try again in ${formatRetryDelay(delay)}. / অনেকগুলো বার্তা পাঠানো হয়েছে। ${formatRetryDelayBangla(delay)} পরে আবার চেষ্টা করুন।`;
@@ -151,32 +151,32 @@ export function trimChatHistory(
 }
 
 /**
- * Converts the app's chat roles into Gemini `contents`:
- * - `assistant` becomes `model`;
- * - consecutive messages with the same role are merged;
- * - leading model messages are dropped so the conversation starts with a user
- *   turn, which the Gemini API expects.
+ * Converts app chat messages into OpenAI-compatible chat messages:
+ * - consecutive same-role messages are merged;
+ * - leading assistant messages are dropped so the conversation starts with a user turn.
  */
-export function toGeminiContents(messages: ChatMessage[]): GeminiContent[] {
-  const contents: GeminiContent[] = [];
+export function toChatCompletionMessages(
+  messages: ChatMessage[],
+): Array<{ role: "user" | "assistant"; content: string }> {
+  const result: Array<{ role: "user" | "assistant"; content: string }> = [];
 
   for (const message of messages) {
-    const text = message.content.trim();
-    if (!text) continue;
+    const content = message.content.trim();
+    if (!content) continue;
 
-    const role = message.role === "assistant" ? "model" : "user";
-    const previous = contents[contents.length - 1];
+    const role = message.role === "assistant" ? "assistant" : "user";
+    const previous = result[result.length - 1];
 
     if (previous?.role === role) {
-      previous.parts[0].text += `\n\n${text}`;
+      previous.content += `\n\n${content}`;
     } else {
-      contents.push({ role, parts: [{ text }] });
+      result.push({ role, content });
     }
   }
 
-  while (contents.length > 0 && contents[0].role === "model") {
-    contents.shift();
+  while (result.length > 0 && result[0].role === "assistant") {
+    result.shift();
   }
 
-  return contents;
+  return result;
 }

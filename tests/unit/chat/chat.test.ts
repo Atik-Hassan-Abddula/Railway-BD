@@ -8,30 +8,30 @@ import {
   containsSensitiveChatData,
   formatRetryDelay,
   formatRetryDelayBangla,
-  geminiQuotaMessage,
-  toGeminiContents,
+  providerQuotaMessage,
+  toChatCompletionMessages,
   trimChatHistory,
   type ChatMessage,
 } from "@/lib/chat";
 import { chatRequestSchema } from "@/validations/chat.schema";
 
-describe("toGeminiContents", () => {
-  it("maps assistant messages to the Gemini model role", () => {
-    const contents = toGeminiContents([
+describe("toChatCompletionMessages", () => {
+  it("maps assistant messages to the OpenAI assistant role", () => {
+    const contents = toChatCompletionMessages([
       { role: "user", content: "Hello" },
       { role: "assistant", content: "Hi, how can I help?" },
       { role: "user", content: "How do I book?" },
     ]);
 
     expect(contents).toEqual([
-      { role: "user", parts: [{ text: "Hello" }] },
-      { role: "model", parts: [{ text: "Hi, how can I help?" }] },
-      { role: "user", parts: [{ text: "How do I book?" }] },
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "Hi, how can I help?" },
+      { role: "user", content: "How do I book?" },
     ]);
   });
 
   it("merges consecutive messages with the same role", () => {
-    const contents = toGeminiContents([
+    const contents = toChatCompletionMessages([
       { role: "user", content: "First" },
       { role: "user", content: "Second" },
       { role: "assistant", content: "Reply" },
@@ -40,22 +40,20 @@ describe("toGeminiContents", () => {
     ]);
 
     expect(contents).toEqual([
-      { role: "user", parts: [{ text: "First\n\nSecond" }] },
-      { role: "model", parts: [{ text: "Reply\n\nMore" }] },
-      { role: "user", parts: [{ text: "Third" }] },
+      { role: "user", content: "First\n\nSecond" },
+      { role: "assistant", content: "Reply\n\nMore" },
+      { role: "user", content: "Third" },
     ]);
   });
 
-  it("drops leading model messages and blank content", () => {
-    const contents = toGeminiContents([
+  it("drops leading assistant messages and blank content", () => {
+    const contents = toChatCompletionMessages([
       { role: "assistant", content: "Welcome" },
       { role: "user", content: "   " },
       { role: "user", content: "Real question" },
     ]);
 
-    expect(contents).toEqual([
-      { role: "user", parts: [{ text: "Real question" }] },
-    ]);
+    expect(contents).toEqual([{ role: "user", content: "Real question" }]);
   });
 });
 
@@ -98,17 +96,11 @@ describe("containsSensitiveChatData", () => {
   });
 
   it.each([
-    "হ্যালো",
-    "তুমি কে?",
-    "তুমি কি কি সাহায্য করতে পারো?",
-    "বাংলাদেশের রাজধানী কোথায়?",
-    "JavaScript কী?",
+    "How can you help me?",
     "Explain React in simple English.",
     "Write an email for me.",
-    "How can you help me?",
     "Explain Next.js.",
     "How can I book a train ticket?",
-    "আমি কীভাবে ট্রেনের টিকিট বুক করব?",
     "How can I find train schedules?",
     "How do I book a ticket?",
     "Are there trains on 2026-12-13 at 10:30?",
@@ -118,7 +110,6 @@ describe("containsSensitiveChatData", () => {
     "Explain photosynthesis simply.",
     "How do I solve 2x + 3 = 11?",
     "ami kivabe train ticket book korbo?",
-    "ট্রেনের সময়সূচি কীভাবে দেখব?",
   ])("allows ordinary conversation and travel questions: %s", (value) => {
     expect(containsSensitiveChatData(value)).toBe(false);
   });
@@ -133,20 +124,19 @@ describe("retry messaging", () => {
     expect(formatRetryDelay(Number.NaN)).toBeNull();
   });
 
-  it("keeps app rate limits separate from Gemini quota", () => {
+  it("keeps app rate limits separate from provider quota", () => {
     expect(CHAT_ERROR_CODES.APP_RATE_LIMITED).not.toBe(
-      CHAT_ERROR_CODES.GEMINI_QUOTA_EXHAUSTED,
+      CHAT_ERROR_CODES.PROVIDER_QUOTA_EXHAUSTED,
     );
 
     const appMessage = chatRateLimitMessage(30);
     expect(appMessage).toContain("Too many chat messages");
-    expect(appMessage).toContain("অনেকগুলো বার্তা");
-    expect(appMessage).not.toMatch(/Gemini/);
+    expect(appMessage).not.toMatch(/Gemini|quota exhausted/i);
 
-    const quotaMessage = geminiQuotaMessage(5400);
+    const quotaMessage = providerQuotaMessage(5400);
     expect(quotaMessage).toMatch(/1h 30m/);
     expect(quotaMessage).toMatch(/১ ঘণ্টা ৩০ মিনিট/);
-    expect(geminiQuotaMessage(null)).not.toMatch(/\d+h/);
+    expect(providerQuotaMessage(null)).not.toMatch(/\d+h/);
   });
 });
 

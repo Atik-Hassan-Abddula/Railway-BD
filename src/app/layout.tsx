@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import { InitialSplash } from "@/components/layout/initial-splash";
+import { RouteLoadingIndicator } from "@/components/layout/route-loading-indicator";
+import { Toaster } from "@/components/ui/toast";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -29,7 +32,22 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="min-h-full flex flex-col">
         {/* Applies the stored/system theme before the page paints. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <noscript>
+          <style>{`#rw-initial-splash{display:none !important}`}</style>
+        </noscript>
+        <InitialSplash />
+        {/* Safety net: never block the page if hydration fails after resources load. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.addEventListener('load',function(){var e=document.getElementById('rw-initial-splash');if(e) e.style.display='none';},{once:true});",
+          }}
+        />
+        <Suspense fallback={null}>
+          <RouteLoadingIndicator />
+        </Suspense>
         {children}
+        <Toaster />
       </body>
     </html>
   );

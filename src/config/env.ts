@@ -69,31 +69,33 @@ export function getSslCommerzConfig(): SslCommerzConfig | null {
   };
 }
 
-export interface GeminiConfig {
+export interface GroqConfig {
   apiKey: string;
   model: string;
+  baseUrl: string;
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-/** Model ids are path segments, so only allow safe characters. */
-const GEMINI_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
+const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+/** Allow provider model ids such as "openai/gpt-oss-20b". */
+const GROQ_MODEL_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
 /**
- * Server-only Gemini configuration. Read lazily so builds and unrelated pages
+ * Server-only Groq configuration. Read lazily so builds and unrelated pages
  * do not require the assistant to be configured.
  */
-export function getGeminiConfig(): GeminiConfig {
-  const apiKey = required("GEMINI_API_KEY");
-  const rawModel = optional("GEMINI_MODEL") ?? DEFAULT_GEMINI_MODEL;
-  const model = rawModel.replace(/^models\//, "");
+export function getGroqConfig(): GroqConfig {
+  const apiKey = required("GROQ_API_KEY");
+  const rawModel = optional("GROQ_MODEL") ?? DEFAULT_GROQ_MODEL;
+  const model = rawModel.trim();
 
-  if (!GEMINI_MODEL_PATTERN.test(model)) {
+  if (!model || !GROQ_MODEL_PATTERN.test(model) || model.includes("..")) {
     throw new Error(
-      'Invalid GEMINI_MODEL. Use a model id such as "gemini-3.8-flash".',
+      'Invalid GROQ_MODEL. Use a Groq model id such as "openai/gpt-oss-20b".',
     );
   }
 
-  return { apiKey, model };
+  return { apiKey, model, baseUrl: GROQ_BASE_URL };
 }
 
 export function isProduction(): boolean {

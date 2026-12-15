@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { CloseIcon, LogoutIcon, MenuIcon, TrainIcon } from "@/components/ui/icons";
+import { toast } from "@/components/ui/toast";
 
 export interface DashboardShellUser {
   name: string;
@@ -49,9 +50,20 @@ export function DashboardShell({
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await signOut();
+      const result = await signOut();
+      if (result?.error) {
+        const message =
+          typeof result.error.message === "string" && result.error.message
+            ? result.error.message
+            : "Could not sign out. Please try again.";
+        toast.error(message);
+        return;
+      }
+      toast.success("Signed out successfully.");
       router.push("/login");
       router.refresh();
+    } catch {
+      toast.error("Could not sign out. Check your connection and try again.");
     } finally {
       setSigningOut(false);
     }
@@ -68,13 +80,21 @@ export function DashboardShell({
         >
           <MenuIcon className="h-5 w-5" />
         </button>
-        <Link
-          href={brandHref}
-          className="flex items-center gap-2 text-sm font-semibold text-white"
-        >
-          <TrainIcon className="h-5 w-5 text-blue-400" />
-          RailWay BD
-        </Link>
+        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+          <Link
+            href="/"
+            aria-label="Go to homepage"
+            className="rounded-md p-0.5 text-blue-400 transition-colors hover:text-blue-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+          >
+            <TrainIcon className="h-5 w-5" />
+          </Link>
+          <Link
+            href={brandHref}
+            className="rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+          >
+            RailWay BD
+          </Link>
+        </div>
       </header>
 
       {mobileOpen ? (
@@ -92,19 +112,26 @@ export function DashboardShell({
         )}
       >
         <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
-          <Link href={brandHref} className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/25">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              aria-label="Go to homepage"
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400 ring-1 ring-inset ring-blue-500/25 transition-colors hover:bg-blue-500/25 hover:text-blue-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+            >
               <TrainIcon className="h-5 w-5" />
-            </span>
-            <span>
+            </Link>
+            <Link
+              href={brandHref}
+              className="rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+            >
               <span className="block text-sm font-semibold text-white">
                 RailWay BD
               </span>
               <span className="block text-[11px] uppercase tracking-wider text-slate-500">
                 {brandSublabel}
               </span>
-            </span>
-          </Link>
+            </Link>
+          </div>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}

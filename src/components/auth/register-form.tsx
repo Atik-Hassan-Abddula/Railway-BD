@@ -9,6 +9,7 @@ import type { FieldErrors } from "@/lib/api-errors";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 
 function PasswordToggle({
   shown,
@@ -57,16 +58,21 @@ export function RegisterForm() {
     try {
       const result = await signUp.email(toSignUpPayload(values));
       if (result.error) {
-        setError(
+        const message =
           typeof result.error.message === "string" && result.error.message
             ? result.error.message
-            : "Could not create your account.",
-        );
+            : "Could not create your account.";
+        setError(message);
+        toast.error(message);
         return;
       }
       setSuccess(true);
+      toast.success("Account created successfully.");
     } catch {
-      setError("Could not create your account. Check your connection and try again.");
+      const message =
+        "Could not create your account. Check your connection and try again.";
+      setError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }

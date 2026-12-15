@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { getGeminiConfig } from "@/config/env";
+import { getGroqConfig } from "@/config/env";
 import {
   ApiError,
   BadRequestError,
@@ -14,9 +14,9 @@ import {
   CHAT_MAX_MESSAGES,
   SENSITIVE_CHAT_DATA_MESSAGE,
   containsSensitiveChatData,
-  geminiQuotaMessage,
+  providerQuotaMessage,
   toBanglaDigits,
-  toGeminiContents,
+  toChatCompletionMessages,
   type ChatMessage,
 } from "@/lib/chat";
 import { logger } from "@/lib/logger";
@@ -27,14 +27,13 @@ import { BD_TIME_ZONE, formatDuration } from "@/utils/date-time";
 import { dateKeySchema } from "@/validations/common.schema";
 import type { ChatRequestInput } from "@/validations/chat.schema";
 
-const GEMINI_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models";
-const GEMINI_TIMEOUT_MS = 20_000;
-const GEMINI_OVERALL_DEADLINE_MS = 30_000;
-/** Same-model retry only. There is no paid or alternate-model fallback. */
-const GEMINI_RETRY_DELAYS_MS = [1000];
-const GEMINI_MIN_RETRY_ATTEMPT_MS = 2_000;
-const TRANSIENT_GEMINI_STATUSES = new Set([502, 503, 504]);
+const GROQ_CHAT_COMPLETIONS_PATH = "/chat/completions";
+const PROVIDER_TIMEOUT_MS = 20_000;
+const PROVIDER_OVERALL_DEADLINE_MS = 30_000;
+/** Same-model retry only. There is no alternate-model fallback. */
+const PROVIDER_RETRY_DELAYS_MS = [1000];
+const PROVIDER_MIN_RETRY_ATTEMPT_MS = 2_000;
+const TRANSIENT_PROVIDER_STATUSES = new Set([502, 503, 504]);
 /** At most one whitelisted railway lookup per user turn. */
 const MAX_RAILWAY_FUNCTION_CALLS = 1;
 
@@ -81,57 +80,66 @@ Hard rules:
 const BLOCKED_REPLY =
   "I can't help with that request. Try rephrasing it, or ask me about general topics, programming, writing or RailWay BD travel.";
 
-const RAILWAY_FUNCTION_DECLARATIONS = [
+const RAILWAY_TOOLS = [
   {
-    name: "search_trains",
-    description:
-      "Read-only lookup of verified public RailWay BD schedules for a From/To station pair and journey date. Returns train names, departure/arrival times, duration, public fares and whole-journey availability. It never returns passenger, booking or payment data.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        fromStation: {
-          type: "STRING",
-          description:
-            "Boarding station name in Bangla or English, or its station code (for example ঢাকা, Dhaka or DAC). Never invent a station.",
+    type: "function" as const,
+    function: {
+      name: "search_trains",
+      description:
+        "Read-only lookup of verified public RailWay BD schedules for a From/To station pair and journey date. Returns train names, departure/arrival times, duration, public fares and whole-journey availability. It never returns passenger, booking or payment data.",
+      parameters: {
+        type: "object",
+        properties: {
+          fromStation: {
+            type: "string",
+            description:
+              "Boarding station name in Bangla or English, or its station code (for example Dhaka, DAC). Never invent a station.",
+          },
+          toStation: {
+            type: "string",
+            description:
+              "Destination station name in Bangla or English, or its station code (for example Chattogram, CTG). Never invent a station.",
+          },
+          date: {
+            type: "string",
+            description:
+              "Journey date in YYYY-MM-DD format (Asia/Dhaka). Ask the user if it is missing.",
+          },
         },
-        toStation: {
-          type: "STRING",
-          description:
-            "Destination station name in Bangla or English, or its station code (for example চট্টগ্রাম, Chattogram or CTG). Never invent a station.",
-        },
-        date: {
-          type: "STRING",
-          description:
-            "Journey date in YYYY-MM-DD format (Asia/Dhaka). Ask the user if it is missing.",
-        },
+        required: ["fromStation", "toStation", "date"],
+        additionalProperties: false,
       },
-      required: ["fromStation", "toStation", "date"],
     },
   },
 ];
 
-interface GeminiFunctionCall {
+interface ProviderToolCall {
   name: string;
-  args?: Record<string, unknown>;
+  arguments: unknown;
 }
 
-type GeminiPart =
-  | { text: string }
-  | { functionCall: GeminiFunctionCall };
-
-interface GeminiTurn {
-  role: "user" | "model";
-  parts: GeminiPart[];
+interface GroqToolCall {
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
 }
 
-interface GeminiCandidate {
-  content?: { parts?: GeminiPart[] };
-  finishReason?: string;
+interface GroqMessage {
+  content?: string | null;
+  tool_calls?: GroqToolCall[];
+  refusal?: string | null;
 }
 
-interface GeminiResponse {
-  candidates?: GeminiCandidate[];
-  promptFeedback?: { blockReason?: string };
+interface GroqChoice {
+  message?: GroqMessage;
+  finish_reason?: string | null;
+}
+
+interface GroqChatCompletionResponse {
+  choices?: GroqChoice[];
 }
 
 const searchTrainsArgsSchema = z.object({
@@ -140,40 +148,55 @@ const searchTrainsArgsSchema = z.object({
   date: dateKeySchema,
 });
 
-function extractReply(payload: GeminiResponse): string | null {
-  const parts = payload.candidates?.[0]?.content?.parts ?? [];
-  const text = parts
-    .map((part) => ("text" in part ? part.text : ""))
-    .join("")
-    .trim();
+function extractReply(payload: GroqChatCompletionResponse): string | null {
+  const content = payload.choices?.[0]?.message?.content;
+  if (typeof content !== "string") return null;
+  const text = content.trim();
   return text || null;
 }
 
-function extractFunctionCalls(payload: GeminiResponse): GeminiFunctionCall[] {
-  const parts = payload.candidates?.[0]?.content?.parts ?? [];
-  return parts.flatMap((part) =>
-    "functionCall" in part ? [part.functionCall] : [],
-  );
+function parseToolArguments(raw: string | undefined): unknown {
+  if (typeof raw !== "string") return {};
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
-function replyFromPayload(payload: GeminiResponse): string {
-  if (payload.promptFeedback?.blockReason) return BLOCKED_REPLY;
+function extractFunctionCalls(payload: GroqChatCompletionResponse): ProviderToolCall[] {
+  const toolCalls = payload.choices?.[0]?.message?.tool_calls ?? [];
+  return toolCalls.flatMap((call) => {
+    const name = call.function?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    return [{
+      name,
+      arguments: parseToolArguments(call.function?.arguments),
+    }];
+  });
+}
+
+function replyFromPayload(payload: GroqChatCompletionResponse): string {
+  const message = payload.choices?.[0]?.message;
+  if (typeof message?.refusal === "string" && message.refusal.trim()) {
+    return BLOCKED_REPLY;
+  }
 
   const reply = extractReply(payload);
   if (reply) return reply;
 
-  const finishReason = payload.candidates?.[0]?.finishReason;
-  if (finishReason === "SAFETY" || finishReason === "RECITATION") {
+  const finishReason = payload.choices?.[0]?.finish_reason;
+  if (finishReason === "content_filter") {
     return BLOCKED_REPLY;
   }
-  if (finishReason === "MAX_TOKENS") {
+  if (finishReason === "length") {
     return "I couldn't finish that answer within the response limit. Please try a shorter or more specific question.";
   }
   if (extractFunctionCalls(payload).length > 0) {
     return "I found the railway data but couldn't finish the answer. Please try a more specific question or use /search.";
   }
 
-  logger.warn("Gemini returned no text", { finishReason: finishReason ?? "unknown" });
+  logger.warn("Chat provider returned no text", { finishReason: finishReason ?? "unknown" });
   throw new ServiceUnavailableError(
     "The AI assistant did not return a reply. Please try again.",
   );
@@ -183,7 +206,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-type GeminiErrorCategory =
+type ProviderErrorCategory =
   | "deadline_exhausted"
   | "local_timeout"
   | "network_error"
@@ -193,8 +216,8 @@ function elapsedMsSince(startedAt: number): number {
   return Math.max(0, Date.now() - startedAt);
 }
 
-/** One Gemini attempt, with bounded per-attempt and overall timeouts. */
-async function fetchGemini(
+/** One provider attempt, with bounded per-attempt and overall timeouts. */
+async function fetchProvider(
   url: string,
   init: Omit<RequestInit, "signal">,
   deadlineAt: number,
@@ -203,8 +226,8 @@ async function fetchGemini(
 ): Promise<Response> {
   const remainingMs = deadlineAt - Date.now();
   if (remainingMs <= 0) {
-    logger.warn("Gemini chat request failed", {
-      category: "deadline_exhausted" satisfies GeminiErrorCategory,
+    logger.warn("Chat provider request failed", {
+      category: "deadline_exhausted" satisfies ProviderErrorCategory,
       attempt,
       elapsedMs: elapsedMsSince(startedAt),
       remainingMs: 0,
@@ -215,15 +238,15 @@ async function fetchGemini(
   }
 
   const controller = new AbortController();
-  const timeoutMs = Math.min(GEMINI_TIMEOUT_MS, remainingMs);
+  const timeoutMs = Math.min(PROVIDER_TIMEOUT_MS, remainingMs);
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch {
     if (controller.signal.aborted) {
-      logger.warn("Gemini chat request failed", {
-        category: "local_timeout" satisfies GeminiErrorCategory,
+      logger.warn("Chat provider request failed", {
+        category: "local_timeout" satisfies ProviderErrorCategory,
         attempt,
         elapsedMs: elapsedMsSince(startedAt),
         remainingMs: Math.max(0, deadlineAt - Date.now()),
@@ -233,8 +256,8 @@ async function fetchGemini(
       );
     }
 
-    logger.warn("Gemini chat request failed", {
-      category: "network_error" satisfies GeminiErrorCategory,
+    logger.warn("Chat provider request failed", {
+      category: "network_error" satisfies ProviderErrorCategory,
       attempt,
       elapsedMs: elapsedMsSince(startedAt),
     });
@@ -247,23 +270,23 @@ async function fetchGemini(
 }
 
 /** Retries transient upstream capacity errors on the same model within the deadline. */
-async function sendGeminiRequest(
+async function sendProviderRequest(
   url: string,
   init: Omit<RequestInit, "signal">,
   deadlineAt: number,
 ): Promise<Response> {
   const startedAt = Date.now();
   let attempt = 1;
-  let response = await fetchGemini(url, init, deadlineAt, attempt, startedAt);
+  let response = await fetchProvider(url, init, deadlineAt, attempt, startedAt);
 
-  for (const delay of GEMINI_RETRY_DELAYS_MS) {
-    if (!TRANSIENT_GEMINI_STATUSES.has(response.status)) break;
+  for (const delay of PROVIDER_RETRY_DELAYS_MS) {
+    if (!TRANSIENT_PROVIDER_STATUSES.has(response.status)) break;
 
     const remainingMs = deadlineAt - Date.now();
     // Do not start a retry that cannot complete within the overall deadline.
-    if (remainingMs <= delay + GEMINI_MIN_RETRY_ATTEMPT_MS) {
-      logger.warn("Gemini chat request failed", {
-        category: "transient_http_error" satisfies GeminiErrorCategory,
+    if (remainingMs <= delay + PROVIDER_MIN_RETRY_ATTEMPT_MS) {
+      logger.warn("Chat provider request failed", {
+        category: "transient_http_error" satisfies ProviderErrorCategory,
         status: response.status,
         attempt,
         elapsedMs: elapsedMsSince(startedAt),
@@ -273,8 +296,8 @@ async function sendGeminiRequest(
       return response;
     }
 
-    logger.warn("Gemini chat request failed", {
-      category: "transient_http_error" satisfies GeminiErrorCategory,
+    logger.warn("Chat provider request failed", {
+      category: "transient_http_error" satisfies ProviderErrorCategory,
       status: response.status,
       attempt,
       elapsedMs: elapsedMsSince(startedAt),
@@ -283,12 +306,12 @@ async function sendGeminiRequest(
     });
     await sleep(delay);
     attempt += 1;
-    response = await fetchGemini(url, init, deadlineAt, attempt, startedAt);
+    response = await fetchProvider(url, init, deadlineAt, attempt, startedAt);
   }
 
-  if (TRANSIENT_GEMINI_STATUSES.has(response.status)) {
-    logger.warn("Gemini chat request failed", {
-      category: "transient_http_error" satisfies GeminiErrorCategory,
+  if (TRANSIENT_PROVIDER_STATUSES.has(response.status)) {
+    logger.warn("Chat provider request failed", {
+      category: "transient_http_error" satisfies ProviderErrorCategory,
       status: response.status,
       attempt,
       elapsedMs: elapsedMsSince(startedAt),
@@ -314,92 +337,82 @@ function parseRetryAfterHeader(value: string | null): number | null {
   return seconds > 0 ? seconds : null;
 }
 
-interface GeminiErrorDetail {
-  retryDelay?: string;
-}
-
-interface GeminiErrorPayload {
-  error?: { details?: GeminiErrorDetail[] };
+interface ProviderErrorPayload {
+  error?: {
+    message?: string;
+    type?: string;
+    code?: string;
+  };
 }
 
 /**
- * Reads only the retry delay from a Gemini error. The upstream body/message is
- * never logged or forwarded because it can contain configuration details.
+ * Reads only a safe retry delay from provider error metadata. Raw provider
+ * bodies/messages are never logged or forwarded.
  */
-async function readGeminiRetryDelay(response: Response): Promise<number | null> {
+async function readProviderRetryDelay(response: Response): Promise<number | null> {
   const headerDelay = parseRetryAfterHeader(response.headers.get("retry-after"));
-  let bodyDelay: number | null = null;
+  if (headerDelay !== null) return headerDelay;
 
   try {
-    const payload = (await response.json()) as GeminiErrorPayload;
-    for (const detail of payload.error?.details ?? []) {
-      if (typeof detail.retryDelay !== "string") continue;
-      const match = /^(\d+)s$/.exec(detail.retryDelay.trim());
-      if (!match) continue;
-
-      const seconds = Number(match[1]);
-      if (Number.isFinite(seconds) && seconds > 0) {
-        bodyDelay = Math.ceil(seconds);
-        break;
-      }
-    }
+    const payload = (await response.json()) as ProviderErrorPayload;
+    const message = typeof payload.error?.message === "string" ? payload.error.message : "";
+    const match = /(?:try again in|retry in)\s+([0-9.]+)s/i.exec(message);
+    if (!match) return null;
+    const seconds = Number(match[1]);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
   } catch {
-    // Non-JSON error body: keep any valid Retry-After header instead.
+    return null;
   }
-
-  return bodyDelay ?? headerDelay;
 }
 
-async function readGeminiResponse(response: Response): Promise<GeminiResponse> {
-  // Free-tier only: report the failure; never retry with a paid model.
+async function readProviderResponse(response: Response): Promise<GroqChatCompletionResponse> {
   if (response.status === 429) {
-    // A daily quota 429 is never retried automatically.
-    const retryAfterSeconds = await readGeminiRetryDelay(response);
-    logger.warn(
-      "Gemini free-tier quota or rate limit reached",
-      retryAfterSeconds === null ? undefined : { retryAfterSeconds },
-    );
+    const retryAfterSeconds = await readProviderRetryDelay(response);
+    logger.warn("Chat provider rate limit reached", {
+      status: response.status,
+      ...(retryAfterSeconds === null ? {} : { retryAfterSeconds }),
+    });
     throw new ApiError(
       429,
-      CHAT_ERROR_CODES.GEMINI_QUOTA_EXHAUSTED,
-      geminiQuotaMessage(retryAfterSeconds),
+      CHAT_ERROR_CODES.PROVIDER_QUOTA_EXHAUSTED,
+      providerQuotaMessage(retryAfterSeconds),
       retryAfterSeconds === null ? undefined : { retryAfterSeconds },
+    );
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    logger.warn("Chat provider request refused", { status: response.status });
+    throw new ServiceUnavailableError(
+      "The AI assistant is temporarily unavailable. Please try again later.",
     );
   }
 
   if (response.status === 404) {
-    logger.warn("Gemini model unavailable", { status: response.status });
+    logger.warn("Chat provider model unavailable", { status: response.status });
     throw new ServiceUnavailableError(
-      "The Gemini model is currently unavailable. Please try again later.",
-    );
-  }
-
-  if (response.status === 402 || response.status === 403) {
-    logger.warn("Gemini request refused", { status: response.status });
-    throw new ServiceUnavailableError(
-      "The Gemini free tier is unavailable right now. Please try again later.",
+      "The AI assistant is temporarily unavailable. Please try again later.",
     );
   }
 
   if (response.status === 502 || response.status === 503 || response.status === 504) {
-    logger.warn("Gemini temporarily unavailable", { status: response.status });
+    logger.warn("Chat provider temporarily unavailable", { status: response.status });
     throw new ServiceUnavailableError(
-      "AI assistant is temporarily busy. Please try again in a moment. / AI সহকারী সাময়িকভাবে ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
+      "AI assistant is temporarily busy. Please try again in a moment. / AI সহকারী সাময়িকভাবে ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
     );
   }
 
   if (!response.ok) {
     // Log the status only: upstream bodies can include configuration details.
-    logger.warn("Gemini API returned an error", { status: response.status });
+    logger.warn("Chat provider returned an error", { status: response.status });
     throw new ServiceUnavailableError(
-      "The Gemini free-tier model is busy right now. Please try again in a moment.",
+      "The AI assistant is temporarily unavailable. Please try again in a moment.",
     );
   }
 
   try {
-    return (await response.json()) as GeminiResponse;
+    return (await response.json()) as GroqChatCompletionResponse;
   } catch {
-    logger.warn("Gemini returned an unreadable response");
+    logger.warn("Chat provider returned an unreadable response");
     throw new ServiceUnavailableError(
       "The AI assistant returned an invalid response. Please try again.",
     );
@@ -679,15 +692,15 @@ async function searchTrains(args: unknown): Promise<RailwayLookupResult> {
 
 /** Only this whitelisted read-only function can ever execute. */
 async function executeRailwayFunction(
-  call: GeminiFunctionCall,
+  call: ProviderToolCall,
 ): Promise<RailwayLookupResult> {
   if (call.name !== "search_trains") {
     return { ok: false, error: "Unsupported function." };
   }
-  return searchTrains(call.args ?? {});
+  return searchTrains(call.arguments ?? {});
 }
 
-async function generateGeminiReply(
+async function generateChatReply(
   messages: ChatMessage[],
   memoryContext = "",
 ): Promise<string> {
@@ -696,63 +709,54 @@ async function generateGeminiReply(
     throw new BadRequestError(SENSITIVE_CHAT_DATA_MESSAGE);
   }
 
-  let config: ReturnType<typeof getGeminiConfig>;
+  let config: ReturnType<typeof getGroqConfig>;
 
   try {
-    config = getGeminiConfig();
+    config = getGroqConfig();
   } catch {
     // Never log the missing value or any environment contents.
-    logger.warn("Gemini assistant is not configured");
+    logger.warn("Chat provider is not configured");
     throw new ServiceUnavailableError(
       "The AI assistant is not configured yet. Please try again later.",
     );
   }
 
-  const contents: GeminiTurn[] = toGeminiContents(messages);
-  if (contents.length === 0) {
+  const history = toChatCompletionMessages(messages);
+  if (history.length === 0) {
     throw new ServiceUnavailableError(
       "The AI assistant could not understand that message. Please try again.",
     );
   }
 
-  const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(config.model)}:generateContent`;
+  const url = `${config.baseUrl}${GROQ_CHAT_COMPLETIONS_PATH}`;
   const headers = {
     "Content-Type": "application/json",
-    // Header auth keeps the key out of URLs and logs.
-    "x-goog-api-key": config.apiKey,
+    Authorization: `Bearer ${config.apiKey}`,
   };
-  const generationConfig = {
-    temperature: 0.5,
-    topP: 0.9,
-    // Leaves room for the model's reasoning plus a visible answer.
-    maxOutputTokens: 2048,
-  };
+  const systemContent = memoryContext
+    ? `${SYSTEM_INSTRUCTION}\n\n${memoryContext}`
+    : SYSTEM_INSTRUCTION;
 
-  function buildBody(turns: GeminiTurn[]): string {
+  function buildBody(): string {
     return JSON.stringify({
-      system_instruction: {
-        parts: [
-          {
-            text: memoryContext
-              ? `${SYSTEM_INSTRUCTION}\n\n${memoryContext}`
-              : SYSTEM_INSTRUCTION,
-          },
-        ],
-      },
-      contents: turns,
-      tools: [{ functionDeclarations: RAILWAY_FUNCTION_DECLARATIONS }],
-      generationConfig,
+      model: config.model,
+      messages: [{ role: "system", content: systemContent }, ...history],
+      tools: RAILWAY_TOOLS,
+      tool_choice: "auto",
+      temperature: 0.5,
+      top_p: 0.9,
+      max_tokens: 2048,
     });
   }
 
-  const deadlineAt = Date.now() + GEMINI_OVERALL_DEADLINE_MS;
-  const firstPayload = await readGeminiResponse(
-    await sendGeminiRequest(
+  const deadlineAt = Date.now() + PROVIDER_OVERALL_DEADLINE_MS;
+  const firstPayload = await readProviderResponse(
+    await sendProviderRequest(
       url,
       {
         method: "POST",
         headers,
-        body: buildBody(contents),
+        body: buildBody(),
         cache: "no-store",
       },
       deadlineAt,
@@ -804,7 +808,7 @@ async function requestChatReply(
   input: ChatRequestInput,
 ): Promise<ChatReplyResult> {
   if (!userId) {
-    return { reply: await generateGeminiReply(input.messages) };
+    return { reply: await generateChatReply(input.messages) };
   }
 
   const currentUserMessage = input.messages[input.messages.length - 1];
@@ -824,7 +828,7 @@ async function requestChatReply(
       )
     : [];
 
-  // Never replay sensitive stored content to Gemini.
+  // Never replay sensitive stored content to the chat provider.
   const storedHistory: ChatMessage[] = stored
     .map((message) => ({
       role: message.role === "assistant" ? ("assistant" as const) : ("user" as const),
@@ -839,7 +843,7 @@ async function requestChatReply(
     logger.warn("Chat memory could not be loaded", { reason: "database" });
   }
 
-  const reply = await generateGeminiReply(
+  const reply = await generateChatReply(
     [...storedHistory, { role: "user", content: currentUserMessage.content }],
     memoryContext,
   );

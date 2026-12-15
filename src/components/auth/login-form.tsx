@@ -10,6 +10,7 @@ import type { FieldErrors } from "@/lib/api-errors";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 
 export interface LoginFormProps {
   /** Validated same-origin path to return to after sign-in. */
@@ -39,11 +40,12 @@ export function LoginForm({ nextPath = null }: LoginFormProps) {
     try {
       const result = await signIn.email({ email: email.trim(), password });
       if (result.error) {
-        setError(
+        const message =
           typeof result.error.message === "string" && result.error.message
             ? result.error.message
-            : "Invalid email or password.",
-        );
+            : "Invalid email or password.";
+        setError(message);
+        toast.error(message);
         return;
       }
 
@@ -57,10 +59,13 @@ export function LoginForm({ nextPath = null }: LoginFormProps) {
         role = undefined;
       }
 
+      toast.success("Signed in successfully.");
       router.push(getPostLoginPath(normalizeSessionRole(role), nextPath));
       router.refresh();
     } catch {
-      setError("Could not sign in. Check your connection and try again.");
+      const message = "Could not sign in. Check your connection and try again.";
+      setError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }

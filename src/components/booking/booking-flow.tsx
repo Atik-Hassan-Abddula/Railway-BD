@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import { SeatMap } from "@/components/booking/seat-map";
 import { buildPriceBreakdown } from "@/components/booking/booking-price";
 import { buildTrainDetailsPath } from "@/components/trains/train-board-utils";
@@ -273,11 +274,16 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
         headers: { "Idempotency-Key": idempotencyKey },
       });
       setResult(response.data);
+      if (response.data.status === "CONFIRMED") {
+        toast.success("Ticket confirmed successfully.");
+      } else {
+        toast.success("Booking created successfully.");
+      }
     } catch (caught) {
       if (caught instanceof ApiClientError && caught.status === 409) {
-        setConflict(
-          `${caught.message} Availability has been refreshed - please reselect your seats.`,
-        );
+        const message = `${caught.message} Availability has been refreshed - please reselect your seats.`;
+        setConflict(message);
+        toast.error("Selected seats are no longer available. Please reselect.");
         setSelectedSeatIds([]);
         setPassengers([]);
         idempotencyRef.current = null;
@@ -288,9 +294,10 @@ export function BookingFlow({ scheduleId, initial }: BookingFlowProps) {
           `/login?next=${encodeURIComponent(`/book/${scheduleId}`)}`,
         );
       } else {
-        setSubmitError(
-          caught instanceof Error ? caught.message : "Could not create the booking.",
-        );
+        const message =
+          caught instanceof Error ? caught.message : "Could not create the booking.";
+        setSubmitError(message);
+        toast.error(message);
       }
     } finally {
       setSubmitting(false);

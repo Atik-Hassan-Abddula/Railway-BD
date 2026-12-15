@@ -12,7 +12,7 @@ import { getCurrentUser } from "@/lib/session";
 import { chatService } from "@/services/chat.service";
 import { chatRequestSchema } from "@/validations/chat.schema";
 
-/** Best-effort per-process flood protection; Gemini's own quota still applies. */
+/** Best-effort per-process flood protection; provider quota may still apply. */
 const chatRateLimit = createRateLimiter({ limit: 12, windowMs: 60_000 });
 
 function clientKey(request: NextRequest): string {
@@ -25,10 +25,10 @@ function clientKey(request: NextRequest): string {
 }
 
 /**
- * Anonymous RailWay BD assistant endpoint.
+ * Public RailWay BD assistant endpoint.
  *
  * It exposes no database access and no tools: the only side effect is a
- * server-side call to Gemini with the validated conversation.
+ * server-side call to the configured chat provider with the validated conversation.
  */
 export const POST = withApiHandler(async (request: NextRequest) => {
   const contentLength = Number(request.headers.get("content-length") ?? "0");

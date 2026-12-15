@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/icons";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { UserAvatar } from "@/components/layout/user-avatar";
+import { toast } from "@/components/ui/toast";
 
 export interface PublicNavbarProps {
   user: SessionUser | null;
@@ -87,19 +88,23 @@ export function PublicNavbar({ user, loading }: PublicNavbarProps) {
     try {
       const result = await signOut();
       if (result?.error) {
-        setSignOutError(
+        const message =
           typeof result.error.message === "string" && result.error.message
             ? result.error.message
-            : "Could not sign out. Please try again.",
-        );
+            : "Could not sign out. Please try again.";
+        setSignOutError(message);
+        toast.error(message);
         return;
       }
 
       setMenuOpen(false);
+      toast.success("Signed out successfully.");
       router.push("/");
       router.refresh();
     } catch {
-      setSignOutError("Could not sign out. Check your connection and try again.");
+      const message = "Could not sign out. Check your connection and try again.";
+      setSignOutError(message);
+      toast.error(message);
     } finally {
       setSigningOut(false);
     }

@@ -36,8 +36,8 @@ See `.env.example` for the full list. Never commit real values and never prefix 
 | `SSLCOMMERZ_STORE_PASSWORD` | SSLCommerz store password |
 | `SSLCOMMERZ_IS_SANDBOX` | `true` for the sandbox gateway |
 | `CRON_SECRET` | Bearer secret for the internal expiry endpoint |
-| `GEMINI_API_KEY` | Server-side Google Gemini API key for the chatbot (never expose to clients) |
-| `GEMINI_MODEL` | Gemini model id, e.g. `gemini-3.8-flash` (free tier; no paid fallback) |
+| `GROQ_API_KEY` | Server-side Groq Cloud API key for the chatbot (never expose to clients) |
+| `GROQ_MODEL` | Groq chat model id (default: `openai/gpt-oss-20b`) |
 | `BOOTSTRAP_SUPER_ADMIN_EMAIL` | Email of the first Super Admin (CLI only) |
 | `BOOTSTRAP_SUPER_ADMIN_PASSWORD` | Password for the first Super Admin (CLI only, min 12 chars) |
 | `BOOTSTRAP_SUPER_ADMIN_NAME` | Optional display name for the first Super Admin |
@@ -155,7 +155,16 @@ All `/api/v1` responses use:
 | `/api/v1/fare-rules` | GET, POST, PATCH | `FARE_READ` / `FARE_MANAGE` |
 | `/api/v1/journey-inventory` | GET, POST, PATCH | `INVENTORY_READ` / `INVENTORY_MANAGE` |
 | `/api/v1/internal/expire-bookings` | GET, POST | `CRON_SECRET` header |
-| `/api/v1/chat` | POST | Public RailWay BD assistant (Gemini; no database access) |
+| `/api/v1/chat` | POST | Public RailWay BD assistant (Groq Cloud; no database access) |
+
+## AI assistant
+
+The `/api/v1/chat` endpoint powers the RailWay BD chatbot using Groq Cloud's OpenAI-compatible Chat Completions API (server-side only).
+
+- Configure `GROQ_API_KEY` in `.env.local` (server-only; never expose it to clients and never use a `NEXT_PUBLIC_` prefix).
+- Optional: set `GROQ_MODEL` (default: `openai/gpt-oss-20b`).
+- Existing chatbot features are preserved: conversation history/continuation, saved conversation memory, and read-only Railway train search (`search_trains`) for public schedule/fare/availability lookups.
+- The assistant does not perform booking, cancellation, payment, refund, or database mutation actions.
 
 ## Roles
 
