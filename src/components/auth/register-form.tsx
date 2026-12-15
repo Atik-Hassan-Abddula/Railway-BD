@@ -31,7 +31,12 @@ function PasswordToggle({
   );
 }
 
-export function RegisterForm() {
+export interface RegisterFormProps {
+  /** Hide the built-in heading/description when the page provides its own. */
+  showHeader?: boolean;
+}
+
+export function RegisterForm({ showHeader = true }: RegisterFormProps = {}) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -113,13 +118,15 @@ export function RegisterForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-      <div>
-        <h1 className="text-xl font-semibold text-white">Create your account</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Register to plan journeys and manage your bookings.
-        </p>
-      </div>
+    <form onSubmit={handleSubmit} className={showHeader ? "space-y-5" : "space-y-4"} noValidate>
+      {showHeader ? (
+        <div>
+          <h1 className="text-xl font-semibold text-white">Create your account</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Register to plan journeys and manage your bookings.
+          </p>
+        </div>
+      ) : null}
 
       {error ? <Alert variant="error">{error}</Alert> : null}
 

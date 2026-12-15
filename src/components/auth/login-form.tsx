@@ -15,9 +15,11 @@ import { toast } from "@/components/ui/toast";
 export interface LoginFormProps {
   /** Validated same-origin path to return to after sign-in. */
   nextPath?: string | null;
+  /** Hide the built-in heading/description when the page provides its own. */
+  showHeader?: boolean;
 }
 
-export function LoginForm({ nextPath = null }: LoginFormProps) {
+export function LoginForm({ nextPath = null, showHeader = true }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -72,13 +74,15 @@ export function LoginForm({ nextPath = null }: LoginFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-      <div>
-        <h1 className="text-xl font-semibold text-white">Sign in</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Access your RailWay BD account and workspace.
-        </p>
-      </div>
+    <form onSubmit={handleSubmit} className={showHeader ? "space-y-5" : "space-y-4"} noValidate>
+      {showHeader ? (
+        <div>
+          <h1 className="text-xl font-semibold text-white">Sign in</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Access your RailWay BD account and workspace.
+          </p>
+        </div>
+      ) : null}
 
       {error ? <Alert variant="error">{error}</Alert> : null}
 
